@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-enum { KCP_HOST_ABI_VERSION = 4 };
+enum { KCP_HOST_ABI_VERSION = 5 };
 
 typedef struct {
     int32_t device;
@@ -69,9 +69,6 @@ int kcp_host_seal(int64_t session);
  * for a kernel protocol error. The caller coordinates successful drains across
  * all PEs before entering collective destroy. */
 int kcp_host_drain(int64_t session, int* completion_status);
-/* Flush the launcher queue and agree on a clean drain on every PE before
- * reset. Agree again on reset success before submitting the next epoch. */
-int kcp_host_reset_window(int64_t session);
 void kcp_host_poison(int64_t session);
 int kcp_host_destroy(int64_t session);
 int kcp_host_read_context(int64_t session, int64_t* words, size_t count);

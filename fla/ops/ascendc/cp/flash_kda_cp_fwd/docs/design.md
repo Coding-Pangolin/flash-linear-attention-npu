@@ -2,7 +2,8 @@
 
 ## Host contract
 
-The signed exchange attribute keeps protocol bits 0–49. Bits 50–62 carry
+The signed exchange attribute keeps protocol bits 0–49 (bit 7 carries
+`kWireFlagSwitchReset` for in-stream B2 window switching). Bits 50–62 carry
 an explicit total workspace ceiling in MiB minus one (codes 63–8191).
 Zero selects automatic sizing. Stable masks off the budget for protocol
 checks and forwards the full value. ACLNN and tiling validate it through
@@ -25,14 +26,19 @@ The only tiling environment read is `FLA_NPU_KCP_TRACE_KEY`. See the
 Context construction validates boundaries and stream ownership locally.
 Strict agreement adds one Gloo gather of global cuts and local failures
 before the batch ID advances. The same session flag gates forward
-agreement. Session creation and incompatible window transitions retain
-their collective checks in either mode. The creation fingerprint includes
-the switch status protocol so mixed versions reject before opening a window.
-A switch performs a local drain with completion verification, then a CPU
-Gloo MAX reduction of the failure flag. Only unanimous success allows
-reset. A second reduction checks reset before submission. If any rank
-fails either phase, all ranks gather the existing per-rank diagnostics
-and poison the session. Unchanged windows require no switch collective.
+agreement (including `kWireFlagSwitchReset`). Session creation retains
+its collective preflight and creation fingerprint (`switch-v5-inline-b2`)
+so mixed versions reject before opening a window. Incompatible window
+transitions require zero host sync and zero CPU Gloo collectives:
+causally safe MR Normal <-> Range transitions with non-growing Stage B
+span are elided (A-Lite, 0 us), while remaining switches set `WirePlan`
+bit 7 (`kWireFlagSwitchReset`) -> `td.wavePlan` bit 17 (`kFlagSwitchReset`).
+Before `RunFamily<T>`, a `noinline` MIX-symmetric device prologue runs
+`barrierA` (`O(log2 P)` transport-agnostic dissemination with monotonic
+epoch and `< 5 us` in-band `kError` propagation), resets local `ready[]`,
+`free[]`, `staging`, `received` and `sent` while preserving `completed`,
+`barrierA` and `barrierB`, runs `barrierB`, and latches status to AICs
+via `switchLatch` + `CrossCoreSetFlag/WaitFlag`.
 
 For single-node A5 CP4 and CP8, up to 64 tokens per rank (two chunks)
 whose context heuristic falls back to Flat (`exchange_mode == 2`) can reuse
@@ -126,7 +132,7 @@ gate 按有界、直接输入、Softplus 顺序编码为 0、1、2。FUSED 为 M
 Session 以协商后的核数、L2、缓存预算、全局边界决定协议。Log 窗口 exchangeMode 的
 低 37 位保留，37–40 为协议，41–46 为 workers，47 为 relay，48 为 half-wave，49 起为版本 1。
 协议顺序为 Basic、Fast、Stream、Hier、HierWave、MR Normal、MR Range、MR 2Wave（1–8）。
-切换前 drain 和 reset，严格模式使用同一个协议结果。MR 保存态始终走 Range。
+A-Lite 因果安全 MR 切换免切窗（0 us），其余跨协议或 Stage B 扩张切换通过 `WirePlan` bit 7 -> `wavePlan` bit 17 触发设备侧 `noinline` B2 内联切窗（零 Host 同步、零 Gloo）。MR 保存态始终走 Range。
 版本不匹配应整组停止提交并重建 Session，轮换完整 wheel 与 OPP。
 
 ### 2.3 Host 连续调度公式（`flash_kda_cp_fwd_tiling.cpp`）
@@ -165,7 +171,8 @@ Log-Slot 布局（`signals = ceil(log2(R))`，`slots = signals + 1`）支持跨 
 | `window.scratch` | `min(H_cap, 32) * 256 KiB` | 非缓存回退路径的仿射合并工作区（A5 缓存路径由 User Workspace 独立接管以支持任意核数） |
 | `window.ready[0..4*signals-1]` | `4 * signals * 64 B` | 独立 Cache Line 到达信号 `(epoch, payloadKind)`，支持多波并发发信 |
 | `window.free[0..signals-1]` | `signals * 64 B` | 槽位流控信用（初值 `1`，发前清 `0`，下游消费毕远程置 `1`） |
-| `staging / received / sent / completed` | `5 * 64 B` | 信号源暂存、错误传播与 epoch 完成标志 |
+| `staging / received / sent / completed` | `5 * 32 B` | 信号源暂存、错误传播与 epoch 完成标志（`completed` 切窗期间永不重置） |
+| `barrierA / barrierB / switchLatch` | `(2 * ceil(log2(R)) + 1) * 64 B` | 64B 对齐单调递增 Dissemination Barrier 双槽与 AIV->AIC 切窗结果锁存（落入现有 2 MiB 对齐松弛，heap 增量 0 B） |
 
 ### 3.2 User Workspace（`prepare_cache.h::KcpCache32`）
 

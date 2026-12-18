@@ -118,17 +118,18 @@ class Wave36(unittest.TestCase):
         self.assertEqual(shmem._compute_mr_batch_heads(16384, 128, 8, max_total_ws_mb=64), 0)
         self.assertEqual(shmem._compute_mr_batch_heads(8192, 96, 8, max_total_ws_mb=1024), 96)
 
-    def test_switch_drain_failure_poisons_before_reset(self):
+    def test_switch_sets_inline_bit_and_poisons_on_launch_failure(self):
         state = object.__new__(shmem._ShmemState)
         state.handle, state.group, state.devices = 1, object(), ("a", "b")
-        state.stream, state._submit_lock = object(), threading.Lock()
+        state.stream, state.stream_ptr, state._submit_lock = object(), 99, threading.Lock()
         state.host = Mock()
-        state.host.drain.return_value = 7
-        state.launch, state._flush = Mock(), Mock()
+        state.launch = Mock(side_effect=RuntimeError("switch launch failed"))
+        state._flush = Mock()
         state._on_creation_stream = lambda: True
         state._poisoned, state._last_window_key = False, (1,)
         tensor = Mock()
-        batch = Mock(local_cu_seqlens=tensor, partition_layout=0, front_num_seqs=0)
+        batch = Mock(local_cu_seqlens=tensor, partition_layout=0, front_num_seqs=0,
+                     session=SimpleNamespace(world_size=2))
 
         def submit():
             return state._forward(tensor, tensor, tensor, tensor, tensor, None, None, False, batch, 8,
@@ -137,15 +138,15 @@ class Wave36(unittest.TestCase):
                                   safe_gate=True, use_gate_in_kernel=True, use_qk_l2norm_in_kernel=True,
                                   use_beta_sigmoid_in_kernel=True, agreed_protocol=(2, 0, (2,), (2,)))
 
-        with patch("torch.distributed.all_reduce"), \
-                patch.object(shmem, "_reports", side_effect=lambda _, error: [error, None]):
-            with self.assertRaisesRegex(RuntimeError, "protocol-switch drain"):
-                submit()
-            with self.assertRaisesRegex(RuntimeError, "poisoned"):
-                submit()
+        with self.assertRaisesRegex(RuntimeError, "switch launch failed"):
+            submit()
+        with self.assertRaisesRegex(RuntimeError, "poisoned"):
+            submit()
+        state.host.drain.assert_not_called()
         state.host.poison.assert_called_once_with(1)
-        state.host.reset_window.assert_not_called()
-        state.launch.assert_not_called()
+        state.launch.assert_called_once()
+        self.assertEqual(state.launch.call_args.args[16], 2 | shmem._WIRE_SWITCH_RESET)
+        self.assertEqual(state._last_window_key, (1,))
 
     def test_low_budget_and_bounds(self):
         wire, _, _ = resolve(4, 4, 128, [0, 4 * 16384], mode=2, budget=64)

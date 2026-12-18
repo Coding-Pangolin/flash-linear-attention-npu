@@ -9,5 +9,4 @@ const char* PlanForward(NpuArch arch, const KcpHostConfig& config, KcpForwardPla
 int InitializeForward(const KcpForwardPlan&, const KcpHostConfig&, uint8_t* arena,
                       const int64_t* peers, int64_t* words);
 int CheckForward(const KcpForwardPlan&, const KcpHostConfig&, uint8_t* arena, uint32_t epoch);
-int ResetForward(const KcpForwardPlan&, const KcpHostConfig&, uint8_t* arena);
 } // namespace KcpShmem

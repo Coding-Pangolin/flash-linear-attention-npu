@@ -4,8 +4,9 @@
 #include "../../../common/kcp_shmem/forward_window.h"
 
 namespace KcpShmem {
-// Low 37 bits retain the public exchange ABI. Log windows can additionally
-// carry the agreed algorithm, wire width, relay, half-wave and version.
+// Low 37 bits retain the public exchange ABI (bit 7 carries kWireFlagSwitchReset).
+// Log windows can additionally carry the agreed algorithm, wire width, relay, half-wave and version.
+constexpr int64_t kWireFlagSwitchReset = 1LL << 7;
 enum class Protocol : uint32_t { Legacy, Basic, Fast, Stream, Hier, HierWave, Normal, Range, TwoWave };
 struct WirePlan {
     int64_t value;
@@ -20,7 +21,8 @@ struct WirePlan {
     constexpr bool relay() const { return value & (1LL << 47); }
     constexpr bool half() const { return value & (1LL << 48); }
     constexpr bool agreed() const { return value & (1LL << 49); }
-    constexpr uint32_t mode() const { return value & 255; }
+    constexpr uint32_t mode() const { return static_cast<uint32_t>(value & 0x7FLL); }
+    constexpr bool switchReset() const { return (value & kWireFlagSwitchReset) != 0; }
     constexpr uint32_t width() const { return (value >> 8) & 255; }
     constexpr bool mr() const { return value & (1LL << 16); }
     constexpr bool radix4() const { return value & (1LL << 17); }
@@ -32,6 +34,7 @@ struct WirePlan {
     constexpr bool valid() const
     {
         if (value < 0 || mode() > kExchangeHierarchicalScan) return false;
+        if (switchReset() && mode() == kExchangeNone) return false;
         if (cacheMb() && cacheMb() < 64) return false;
         if ((value >> 37) & 0x1FFF) {
             if (!agreed() || !IsLogSlotExchangeMode(mode()) || !explicitConfig() ||

@@ -7,6 +7,8 @@ namespace KcpShmem {
 // Device ABI for the session-owned forward window and per-batch metadata.
 constexpr uint32_t kForwardWindowHeader = 5;
 constexpr uint32_t kLine = 32;
+// 64B cache-line isolated stride for barrierA/barrierB/switchLatch (A5 & A3 safe).
+constexpr uint32_t kBarrierStride = 2U * kLine;
 enum ExchangeMode : uint32_t {
     kExchangeNone = 0,
     kExchangeAllGather = 1,

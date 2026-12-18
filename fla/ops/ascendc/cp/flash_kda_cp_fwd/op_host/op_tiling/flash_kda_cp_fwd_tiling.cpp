@@ -122,12 +122,11 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
     const auto* globalSeqStart = attrs->GetAttrPointer<int64_t>(16);
     const int64_t world = comm->GetOriginShape().GetDim(0) - kForwardWindowHeader;
     const int64_t exchangeVal = exchange ? *exchange : -1;
-    const int64_t baseExchange64 = exchangeVal >= 0 ? (exchangeVal & 0xFFLL) : -1;
     normalized.wire = {exchangeVal};
-    const int64_t maxEpoch64 = (baseExchange64 == kExchangeHierarchicalScan)
+    const uint32_t baseExchange = normalized.wire.mode();
+    const int64_t maxEpoch64 = (baseExchange == kExchangeHierarchicalScan)
         ? static_cast<int64_t>(kMaxMrHostEpoch)
         : static_cast<int64_t>(kMaxHostEpoch);
-    const uint32_t baseExchange = normalized.wire.mode();
     if (world < 2 || world > std::numeric_limits<int32_t>::max() ||
         !saveFinal || !epoch || *epoch < 1 || *epoch > maxEpoch64 ||
         !scale || !std::isfinite(*scale) || !lowerBound || !safeGate || !useGate || !useQkL2Norm || !useBetaSigmoid ||
@@ -135,8 +134,8 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
         !layout || *layout < 0 || *layout > 3 || !pre || !post || !exchange ||
         !saveTraining || !disableRecompute || !savedChunks || !stateVFirst ||
         *pre < 0 || *pre >= world || *post < 0 || *post >= world ||
-        exchangeVal < 0 || baseExchange64 > kExchangeHierarchicalScan ||
-        !normalized.wire.valid() ||
+        exchangeVal < 0 || !normalized.wire.valid() ||
+        (normalized.wire.switchReset() && *epoch == 1) ||
         (baseExchange == kExchangeNone && (*pre != 0 || *post != 0))) {
         return invalid("CP tiling attributes", "ranks=" + std::to_string(world) +
             "; expected valid rank counts, a positive epoch, valid layout/scale/lower bound and exchange attributes");
@@ -240,7 +239,7 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
 
     }
     const bool localDirect = baseExchange == kExchangeDirect && *pre == 0 && *post == 0;
-    const uint32_t control = baseExchange != kExchangeNone && !localDirect;
+    const uint32_t control = (baseExchange != kExchangeNone && !localDirect) || normalized.wire.switchReset();
     // Static capabilities are scoped to this platform descriptor and arch.
     // Keep only the last complete, validated snapshot per tiling thread. Never
     // cache unknown (zero) limits or the per-invocation schedule/workspace.
@@ -631,7 +630,8 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         mr ? ScheduleFamily::MR : fast || local ? ScheduleFamily::FLAT : ScheduleFamily::GENERIC;
     td->scanFlags = (peerDirectRelay ? 1U : 0U) | ((effHierLocalWorld & 0xFFU) << 8U) | multiRootFlags;
     td->wavePlan = (stream ? 1U : 0U) | (half ? 2U : 0U) | (stream && allowLookahead ? 4U : 0U) |
-        (hier && allowNode0Stream ? 8U : 0U) | ((mrMaxNodeSpan & 0xFFU) << 8U) | mrBridgeWaveFlag;
+        (hier && allowNode0Stream ? 8U : 0U) | ((mrMaxNodeSpan & 0xFFU) << 8U) | mrBridgeWaveFlag |
+        (wire.switchReset() ? kFlagSwitchReset : 0U);
     const bool runtime = family == ScheduleFamily::COMM_FALLBACK || family == ScheduleFamily::GENERIC;
     const auto repair = (runtime || math || save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H)
         ? uint64_t{workers} * kRepairWorkerBytes : 0ULL;

@@ -24,6 +24,7 @@ KCP_LOG_SLOT_MODES = (2, 5, 6)
 _BASIC, _FAST, _STREAM, _HIER, _HIER_WAVE, _NORMAL, _RANGE, _TWO_WAVE = range(1, 9)
 PROTOCOL_WORDS = 27
 _STICKY_MR_TOKENS = 64
+_WIRE_SWITCH_RESET = 1 << 7
 MAX_I32 = (1 << 31) - 1
 
 _FULL_MR_MB = 768
@@ -56,7 +57,7 @@ class HostLibrary:
         words_ptr = C.POINTER(C.c_int64)
         config_ptr = C.POINTER(Config)
         self._version = self._bind("abi_version", C.c_uint32)
-        if self._version() != 4:
+        if self._version() != 5:
             raise RuntimeError(f"incompatible KCP Host ABI in {path}")
         self._error = self._bind("last_error", C.c_char_p)
         self._plan = self._bind("plan_forward", C.c_int, config_ptr, C.POINTER(ForwardPlan))
@@ -67,7 +68,6 @@ class HostLibrary:
         self._stats = self._bind("stats", C.c_int, C.c_int64, C.POINTER(C.c_uint64))
         self._seal = self._bind("seal", C.c_int, C.c_int64)
         self._drain = self._bind("drain", C.c_int, C.c_int64, C.POINTER(C.c_int))
-        self._reset_window = self._bind("reset_window", C.c_int, C.c_int64)
         self._poison = self._bind("poison", None, C.c_int64)
         self._destroy = self._bind("destroy", C.c_int, C.c_int64)
         self._read_context = self._bind("read_context", C.c_int, C.c_int64, words_ptr, C.c_size_t)
@@ -119,9 +119,6 @@ class HostLibrary:
         completion = C.c_int()
         self._check(self._drain(handle, C.byref(completion)))
         return completion.value
-
-    def reset_window(self, handle):
-        self._check(self._reset_window(handle))
 
     def poison(self, handle):
         self._poison(handle)
@@ -246,7 +243,7 @@ def _build_fingerprint(npu, device, abi):
     if not name and hasattr(npu, "get_device_name"):
         name = npu.get_device_name(device.index)
     # Mixed control protocols must fail the existing preflight on every rank.
-    return abi, name, cores, getattr(props, "vector_core_num", None), f"switch-status-v2-mrflat{_STICKY_MR_TOKENS}"
+    return abi, name, cores, getattr(props, "vector_core_num", None), "switch-v5-inline-b2"
 
 
 def _agree(group, signature, error=None):
@@ -443,8 +440,11 @@ def estimate_flash_kda_cp_memory_bytes(*, world_size, num_heads, max_tokens_per_
     else:
         log = mode in KCP_LOG_SLOT_MODES
         signals = (w - 1).bit_length() if log else w
-        window = ((signals + log) * h * 131072 + h * 65536 + min(h, 32) * 262144
-                  + ((5 if log else 2) * signals + 5) * 32)
+        barrier_rounds = (w - 1).bit_length()
+        after_completed = ((signals + log) * h * 131072 + h * 65536 + min(h, 32) * 262144
+                           + ((5 if log else 2) * signals + 5) * 32)
+        barrier_a = (after_completed + 63) & ~63
+        window = barrier_a + (2 * barrier_rounds + 1) * 64
         heap = ((window - 1) // (2 << 20) + 2) * (2 << 20)
     args = (h, w, k, mode, mr, max_cache_mb, enable_training, disable_recompute, return_intermediate_states,
             not safe_gate, aic_cores, max(16 << 20, mix_reserve_bytes))
@@ -468,21 +468,52 @@ def _reports(group, value):
     return reports
 
 
-def _switch_reports(group, error):
-    import torch
-    import torch.distributed as dist
+def _mr_same_physical_stride(prev_key, curr_key):
+    """Return True iff every rank has identical MR payload entryStride across prev_key -> curr_key."""
+    p_alg, p_k, p_h, p_rw = prev_key[1], prev_key[2], prev_key[3], prev_key[5]
+    c_alg, c_k, c_h, c_rw = curr_key[1], curr_key[2], curr_key[3], curr_key[5]
+    if p_k != c_k or p_k <= 0 or p_h <= 0 or c_h <= 0:
+        return False
+    if p_alg == _NORMAL and c_alg == _NORMAL:
+        return p_h == c_h
+    p_bh = p_rw if (p_alg == _RANGE and 0 < p_rw < p_h) else p_h
+    c_bh = c_rw if (c_alg == _RANGE and 0 < c_rw < c_h) else c_h
+    if p_alg == _RANGE and c_alg == _RANGE:
+        return ((p_bh + p_k - 1) // p_k) == ((c_bh + c_k - 1) // c_k)
+    norm_h = p_h if p_alg == _NORMAL else c_h
+    rng_bh = c_bh if c_alg == _RANGE else p_bh
+    return (norm_h % p_k == 0) and (norm_h // p_k == (rng_bh + p_k - 1) // p_k)
 
-    # The control group is CPU Gloo. Every rank must vote before reset and
-    # again before launch. Gather diagnostics only if any rank failed.
-    with torch.inference_mode(False):
-        failed = torch.tensor([int(error is not None)], dtype=torch.int32, device="cpu")
-        dist.all_reduce(failed, op=dist.ReduceOp.MAX, group=group)
-        if failed.item():
-            return _reports(group, error)
-        return ()
+
+def _needs_window_switch_reset(prev_key, curr_key, world):
+    """Return True iff prev_key -> curr_key requires in-stream B2 barrier+reset.
+
+    window_reset_key = (
+        base_mode, algorithm, k_local, actual_heads, mr_r4,
+        range_width, mr_max_node_span, dual_bridge,
+        ready_waves, relay, half, r0_pipeline,
+    )
+    """
+    if prev_key is None or curr_key[0] == 0 or prev_key == curr_key:
+        return False
+    # A-Lite causal elision (0 us): MR Normal/Range transitions whose per-rank
+    # physical payload entryStride, Stage B topology (K, mr_r4, dual_bridge),
+    # and effective node span are WAR-compatible (curr_span <= prev_span).
+    if (prev_key[0] == 6 and curr_key[0] == 6
+            and prev_key[1] in (_NORMAL, _RANGE) and curr_key[1] in (_NORMAL, _RANGE)
+            and prev_key[2] == curr_key[2]
+            and prev_key[4] == curr_key[4]
+            and prev_key[7] == curr_key[7]
+            and _mr_same_physical_stride(prev_key, curr_key)):
+        num_nodes = world // curr_key[2]
+        prev_span = prev_key[6] or num_nodes
+        curr_span = curr_key[6] or num_nodes
+        if curr_span <= prev_span:
+            return False
+    return True
 
 
-def _collective(group, devices, phase, operation, *, switch=False):
+def _collective(group, devices, phase, operation):
     value = None
     try:
         value = operation()
@@ -490,7 +521,7 @@ def _collective(group, devices, phase, operation, *, switch=False):
     except Exception as exc:
         error = str(exc)
     try:
-        errors = _switch_reports(group, error) if switch else _reports(group, error)
+        errors = _reports(group, error)
     except RuntimeError as exc:
         message = f"KCP SHMEM {phase} failed while exchanging rank status"
         if error is not None:
@@ -878,21 +909,11 @@ class _ShmemState:
             front_num_seqs = batch.front_num_seqs
             if partition_layout != 0 or front_num_seqs != 0:
                 raise ValueError("KCP requires a continuous partition")
-            # P0-10: On any incompatible resolved protocol switch, collectively drain, verify all ranks
-            # succeeded (never stranding healthy ranks in barrier), quiesce, reset ready[]=0 & free[]=1,
-            # complete the post-reset collective barrier, and only then launch the new protocol.
-            # Note: The default STRICT_AGREE=0 fast path incurs zero per-forward Gloo overhead and
-            # assumes callers uphold the PyTorch distributed collective contract across ranks;
-            # STRICT_AGREE=1 pre-agrees protocol_id and exchange_arg before reaching this reset.
-            if self._last_window_key is not None and self._last_window_key != window_reset_key:
-                try:
-                    _collective(self.group, self.devices, "protocol-switch drain",
-                                self._drain_and_verify, switch=True)
-                    _collective(self.group, self.devices, "protocol-switch reset",
-                                lambda: self.host.reset_window(self.handle), switch=True)
-                except BaseException:
-                    self._poison()
-                    raise
+            # Arch D (A-Lite + B2): causally safe MR transitions elide switch reset (0 us);
+            # incompatible switches set kWireFlagSwitchReset (bit 7) for in-stream device
+            # dissemination barrier + local control-plane reset with 0 host sync and 0 Gloo.
+            if _needs_window_switch_reset(self._last_window_key, window_reset_key, batch.session.world_size):
+                exchange_arg |= _WIRE_SWITCH_RESET
             try:
                 result = launch(
                     self.handle, self.stream_ptr, q, k, v, gate, beta, alpha, bias, local_cu,
@@ -905,8 +926,9 @@ class _ShmemState:
             except BaseException:
                 self._poison()
                 raise
-            self._last_window_key = window_reset_key
-            self._last_saved = save_training or return_intermediate_states
+            if window_reset_key[0] != 0:
+                self._last_window_key = window_reset_key
+                self._last_saved = save_training or return_intermediate_states
             return result
 
     def check_completion(self):

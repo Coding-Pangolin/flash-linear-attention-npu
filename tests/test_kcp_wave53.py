@@ -48,12 +48,12 @@ class Completion(unittest.TestCase):
             self.window.cp.check_completion()
         self.refused()
 
-    def test_peer_refusal_prevents_reset(self):
-        self.window.vote.side_effect = lambda flag, **kwargs: flag.fill_(1)
-        with patch.object(shmem, "_reports", return_value=[None, "wrong epoch"]):
-            with self.assertRaisesRegex(RuntimeError, "protocol-switch drain.*rank 1.*wrong epoch"):
-                self.window.submit(128, saved=True)
-        self.state.host.reset_window.assert_not_called()
+    def test_poisoned_session_refuses_b2_switch(self):
+        self.state.host.drain.return_value = -3
+        with self.assertRaisesRegex(RuntimeError, "status -3"):
+            self.window.cp.check_completion()
+        with self.assertRaisesRegex(RuntimeError, "poisoned"):
+            self.window.submit(128, mode=2)
         self.refused()
 
     def test_failed_close_wait_retains_handle(self):
@@ -71,6 +71,5 @@ class Completion(unittest.TestCase):
             self.window.submit(128, partition=1)
         self.window.submit(128)
         self.state.host.drain.assert_called_once_with(7)
-        self.state.host.reset_window.assert_not_called()
         self.state.host.poison.assert_not_called()
         self.assertEqual(self.state.launch.call_count, 2)

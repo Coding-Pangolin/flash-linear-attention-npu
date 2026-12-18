@@ -6,7 +6,7 @@ import sys
 from typing import TYPE_CHECKING, NamedTuple
 
 from .context import FlashKdaCpContext
-from .session import PROTOCOL_WORDS, _agree, _require_eager
+from .session import PROTOCOL_WORDS, _WIRE_SWITCH_RESET, _agree, _needs_window_switch_reset, _require_eager
 
 _LAYOUT_IDS = {"BNSD": 0, "BSND": 1, "TND": 2, "NTD": 3}
 _DEFAULT_SCALE = 128 ** -0.5
@@ -397,7 +397,10 @@ def flash_kda_cp(q, k, v, g, beta, *, cp_context, A_log=None, dt_bias=None,
                     return_intermediate_states, safe_gate, use_gate_in_kernel, use_qk_l2norm_in_kernel,
                     use_beta_sigmoid_in_kernel, lower_bound,
                 )
-            resolved_exchange, _, resolved_protocol, _ = agreed
+                resolved_exchange, _, resolved_protocol, resolved_window_key = agreed
+                if _needs_window_switch_reset(getattr(shmem, "_last_window_key", None),
+                                              resolved_window_key, session.world_size):
+                    resolved_exchange |= _WIRE_SWITCH_RESET
         except (TypeError, ValueError, RuntimeError, OverflowError) as exc:
             error = exc if isinstance(exc, NotImplementedError) else str(exc)
         forward_flags = (int(state_v_first is True) | (int(return_intermediate_states is True) << 1) |

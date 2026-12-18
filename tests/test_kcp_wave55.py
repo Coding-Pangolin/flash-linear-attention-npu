@@ -48,10 +48,10 @@ def gloo_rank(rank, url):
                     q = torch.empty(ctx.metadata.num_tokens, 64, 128, dtype=torch.bfloat16)
                     flash.flash_kda_cp(q, q, q, q, q[..., 0], layout="TND", cp_context=ctx)
                     wire = state.launch.call_args.args[16]
-                    assert wire & 255 == 6 and (wire >> 37) & 15 == 7 and (wire >> 20) & 255 == 32
+                    assert not (wire & shmem._WIRE_SWITCH_RESET)
+                    assert wire & 0x7F == 6 and (wire >> 37) & 15 == 7 and (wire >> 20) & 255 == 32
                 assert agree.call_count == (5 if strict else 0)
                 state.host.drain.assert_not_called()
-                state.host.reset_window.assert_not_called()
                 plans = [None] * 8
                 dist.all_gather_object(plans, [call.args[16] for call in state.launch.call_args_list])
                 assert all(p == plans[0] for p in plans)
@@ -86,12 +86,15 @@ class Sticky(unittest.TestCase):
             self.assertEqual(submit(flat_tail), 6)
             w.submit(4096)
             w.switches(0)
+            # P0-1: MR Normal (H=64) -> MR Range (width=32) changes entryStride -> 1 B2 inline switch;
+            # sticky short tail stays on MR Range width=32 -> 0 additional switches!
             w.submit(32768)
             self.assertEqual(submit(flat_tail), 7)
             w.submit(16384)
             w.submit(64, mode=2)
             w.switches(1)
             self.assertEqual(w.state._last_window_key[5], 32)
+            # Cross-family MR -> Flat -> MR triggers 2 more B2 switches.
             w.submit(65, mode=2)
             self.assertEqual(w.state._last_window_key[0], 2)
             w.switches(2)

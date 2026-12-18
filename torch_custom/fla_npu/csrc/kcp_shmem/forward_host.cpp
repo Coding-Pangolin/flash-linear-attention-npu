@@ -57,30 +57,6 @@ int CheckWindow(uint8_t* arena, const GatherWindow& window, uint32_t epoch)
     }
     return completion == epoch ? ACL_SUCCESS : kIncomplete;
 }
-
-int ResetWindowProtocolState(uint8_t* arena, const GatherWindow& window)
-{
-    if (!arena) {
-        return ACLSHMEM_INVALID_VALUE;
-    }
-    const uint64_t readyBytes = window.free - window.ready;
-    auto status = aclrtMemset(arena + window.ready, readyBytes, 0, readyBytes);
-    if (status != ACL_SUCCESS) {
-        return status;
-    }
-    std::vector<uint32_t> freeLines(static_cast<size_t>(window.signals) * kLine / sizeof(uint32_t), 0U);
-    for (uint32_t i = 0; i < window.signals; ++i) {
-        freeLines[static_cast<size_t>(i) * kLine / sizeof(uint32_t)] = 1U;
-    }
-    const size_t freeBytes = freeLines.size() * sizeof(uint32_t);
-    status = aclrtMemcpy(arena + window.free, freeBytes, freeLines.data(), freeBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-    if (status != ACL_SUCCESS) {
-        return status;
-    }
-    // Clear staging, received, and sent while preserving completed (matches host epoch).
-    const uint64_t ctrlBytes = window.completed - window.staging;
-    return aclrtMemset(arena + window.staging, ctrlBytes, 0, ctrlBytes);
-}
 }
 
 namespace KcpShmem {
@@ -99,7 +75,7 @@ const char* PlanForward(NpuArch arch, const KcpHostConfig& c, KcpForwardPlan& pl
     constexpr uint32_t alignment = 2U << 20;
     const auto mode = c.exchange_mode ? c.exchange_mode : kExchangeHierarchicalScan;
     const auto bytes = BuildGatherWindow(c.world, c.heads, mode).bytes;
-    plan = {3510, 1, kExchangeHierarchicalScan, 0x7e, 0x7f, 1, kForwardWindowHeader + c.world,
+    plan = {3510, 2, kExchangeHierarchicalScan, 0x7e, 0x7f, 1, kForwardWindowHeader + c.world,
             alignment, bytes, ((bytes + alignment - 1) / alignment + 1) * alignment};
     return nullptr;
 }
@@ -117,11 +93,5 @@ int CheckForward(const KcpForwardPlan& plan, const KcpHostConfig& c, uint8_t* ar
 {
     if (plan.arch != 3510) return ACLSHMEM_INVALID_VALUE;
     return CheckWindow(arena, BuildGatherWindow(c.world, c.heads, c.exchange_mode), epoch);
-}
-
-int ResetForward(const KcpForwardPlan& plan, const KcpHostConfig& c, uint8_t* arena)
-{
-    if (plan.arch != 3510) return ACLSHMEM_INVALID_VALUE;
-    return ResetWindowProtocolState(arena, BuildGatherWindow(c.world, c.heads, c.exchange_mode));
 }
 } // namespace KcpShmem

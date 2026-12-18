@@ -126,11 +126,11 @@ class Memory(unittest.TestCase):
             with (patch.object(ascendc, "_stable", stable, create=True),
                   patch.dict(os.environ, {"FLA_NPU_STABLE_LIB": str(launcher)}),
                   patch.object(shmem.C, "CDLL") as library):
-                library.return_value.kcp_host_abi_version.return_value = 3
+                library.return_value.kcp_host_abi_version.return_value = 4
                 with self.assertRaisesRegex(RuntimeError, "incompatible KCP Host ABI"):
                     self.estimate()
                 library.assert_called_once_with(str(host.resolve()))
-                library.return_value.kcp_host_abi_version.return_value = 4
+                library.return_value.kcp_host_abi_version.return_value = 5
 
                 def plan(config, result):
                     result._obj.arch = 3510

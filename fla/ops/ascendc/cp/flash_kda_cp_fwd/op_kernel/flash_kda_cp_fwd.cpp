@@ -8,6 +8,7 @@
 #define ACLSHMEM_SOC_950
 #endif
 #include "arch35/gather_forward.h"
+#include "switch_reset_prologue.h"
 #endif
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
@@ -39,6 +40,13 @@ __aicore__ inline bool DecodeGather(GM_ADDR context, GM_ADDR meta, const FlashKd
     // descriptor. AIC and AIV must take the same validation exits.
     p.arena = reinterpret_cast<GM_ADDR>(address);
     p.window = window;
+    for (uint32_t source = 0; source < td.ranks; ++source) {
+        if (peers[source] < 0 || peers[source] >= td.ranks) {
+            return false;
+        }
+    }
+    p.rankToPe = peers;
+    p.rank = rank;
     if (td.preNumRanks > rank || td.postNumRanks >= td.ranks - rank) {
         return false;
     }
@@ -58,14 +66,7 @@ __aicore__ inline bool DecodeGather(GM_ADDR context, GM_ADDR meta, const FlashKd
     if (chunks != td.savedChunks) {
         return false;
     }
-    for (uint32_t source = 0; source < td.ranks; ++source) {
-        if (peers[source] < 0 || peers[source] >= td.ranks) {
-            return false;
-        }
-    }
     p.offsets = meta;
-    p.rankToPe = peers;
-    p.rank = rank;
     p.firstSource = rank - td.preNumRanks;
     p.postNumRanks = td.postNumRanks;
     p.exchangeMode = td.exchangeMode;
@@ -159,6 +160,11 @@ __global__ __aicore__ void flash_kda_cp_fwd(
     }
 #endif
     if (valid) {
+        if ((gather.wavePlan & kFlagSwitchReset) != 0U && gather.ranks > 1U) {
+            if (!RunSwitchResetPrologue(gather)) {
+                return;
+            }
+        }
         using Policy = typename T::Math;
         if constexpr (Policy::kGuard) {
             // Private prefix, independent of whether this rank owns a PrepareCache.
@@ -170,6 +176,10 @@ __global__ __aicore__ void flash_kda_cp_fwd(
     } else if (gather.arena != nullptr) {
         if ASCEND_IS_AIV {
             if (AscendC::GetBlockIdx() == 0) {
+                if ((gather.wavePlan & kFlagSwitchReset) != 0U && gather.ranks > 1U &&
+                    gather.rankToPe != nullptr) {
+                    PropagateSwitchResetError(gather);
+                }
                 Mark(gather.arena + gather.window.completed, kError);
                 Mark(gather.arena + gather.window.received, kError);
                 Mark(gather.arena + gather.window.sent, kError);

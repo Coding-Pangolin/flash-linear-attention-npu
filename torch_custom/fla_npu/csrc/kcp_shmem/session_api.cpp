@@ -45,7 +45,6 @@ struct Session {
     bool submission = false;
     bool sealed = false;
     bool drained = false;
-    bool resetPermitted = false;
     bool sessionPoisoned = false;
 };
 
@@ -251,7 +250,6 @@ extern "C" void kcp_host_finish(int64_t id, int submitted)
     auto* s = Find(id);
     if (s && s->submission) {
         if (submitted) {
-            s->resetPermitted = false;
             ++s->forward.epoch;
         }
         s->submission = false;
@@ -288,7 +286,6 @@ extern "C" int kcp_host_drain(int64_t id, int* completionStatus)
         const auto& c = s->config;
         const auto rc = Status("drain KCP stream", kcp_shmem_drain(reinterpret_cast<aclrtStream>(c.stream)));
         s->drained = s->sealed && rc == 0;
-        s->resetPermitted = false;
         if (rc) {
             s->sessionPoisoned = true;
             return rc;
@@ -298,28 +295,8 @@ extern "C" int kcp_host_drain(int64_t id, int* completionStatus)
             s->sessionPoisoned = true;
         } else if (s->sessionPoisoned) {
             *completionStatus = kStateError;
-        } else {
-            s->resetPermitted = true;
         }
         return 0;
-    });
-}
-
-extern "C" int kcp_host_reset_window(int64_t id)
-{
-    return Call([&] {
-        const std::lock_guard<std::mutex> lock(mutex);
-        auto* s = Find(id);
-        if (!s || !s->resetPermitted || s->sealed || s->sessionPoisoned || s->submission ||
-            !CurrentDevice(s->config.device)) {
-            return Status("cannot reset KCP window on this device or session state", kStateError);
-        }
-        s->resetPermitted = false;
-        // Reset can fail or throw after the first write. Reopen only on success.
-        s->sessionPoisoned = true;
-        const auto rc = ResetForward(s->plan, s->config, s->forward.arena);
-        if (!rc) s->sessionPoisoned = false;
-        return Status("reset KCP forward window", rc);
     });
 }
 

@@ -56,7 +56,7 @@ through flat scan. It defaults to `False`.
 
 ### Forward planning before session creation
 
-The forward-only Host ABI v4 uses `kcp_host_plan_forward` for both planning
+The forward-only Host ABI v5 uses `kcp_host_plan_forward` for both planning
 and creation. A query accepts a zero stream and resolves mode zero to the
 backend default. A5 (DAV_3510) uses the 24-Key OPP. A3 (DAV_2201) requires
 a separate window and OPP backend. It currently fails before UID broadcast.
@@ -97,7 +97,7 @@ exclude inputs, outputs, the small device descriptor and allocator overhead.
 One submission thread per worker owns the session from creation through
 context construction, forward submission, completion checks and close.
 
-The native host ABI is version 4. It lends the Stable launcher an exclusive
+The native host ABI is version 5. It lends the Stable launcher an exclusive
 workspace slot during submission. Storage grows on the creation stream and
 is released after sealing and draining the session. Calls on a different
 device or stream are rejected before they can borrow the slot.
@@ -149,7 +149,7 @@ Use a matching Stable library and OPP. The query, launch, `flaKcpForwardInitialS
 The two arrays each contain a single local count for contiguous CP.
 The device session descriptor is `INT64[5 + ranks]` with fields
 `windowFormat, logicalRank, arenaBase, arenaBytes, headCapacity, rankToPe[]`.
-The wheel loads the private Host ABI v4 in `libkcp_shmem_forward_host.so`
+The wheel loads the private Host ABI v5 in `libkcp_shmem_forward_host.so`
 through ctypes when creating a session. With the control group established,
 creation uses three Gloo object collectives. One gather exchanges configuration,
 topology, ABI and platform capabilities, and local preflight errors. Every rank
@@ -212,10 +212,16 @@ gathers the global boundaries and validation errors once. Each forward
 compares layout, options and the full protocol before submission.
 
 A change in token count, layout, save policy or cache eligibility alone
-does not require resetting the window. A change in signal slots, credits
-or protocol phases (for example MR Normal to Range, FastScan to Stream,
-or an R0 tail publication change) requires a collective drain and reset.
-Reset preserves the host epoch and completion marker.
+does not require resetting the window. Under Architecture D (A-Lite + B2),
+causally safe MR Normal <-> MR Range transitions (all single-node `N=1`
+transitions and multi-node transitions whose effective Stage B node span
+does not grow with unchanged `K`, `mr_r4` and `dual_bridge`) elide window
+switching completely (0 us). All remaining incompatible protocol switches
+(such as growing Stage B span, `MR <-> Flat/Stream/Hier`, `TwoWave`, or an
+R0 tail publication change) set `WirePlan` bit 7 (`kWireFlagSwitchReset`)
+so the device kernel executes an in-stream `noinline` two-phase
+dissemination barrier + local control-plane reset with zero host sync and
+zero CPU Gloo collectives, preserving the host epoch and completion marker.
 
 A Python validation failure before submission leaves the session usable
 if all ranks stayed at the same epoch. A failed switch or submission
@@ -283,9 +289,10 @@ The forward exposes caches so that an external backward implementation
 can consume or recompute intermediates. Gradient execution is outside
 this operator's scope.
 A failed queue flush, stream wait or completion check blocks further
-submissions. Pre-submission input errors remain recoverable. A protocol
-switch flushes queued work and requires all ranks to confirm a clean drain
-before resetting the window and to confirm reset success before resuming.
+submissions. Pre-submission input errors remain recoverable. An
+incompatible protocol switch verifies prior completion and propagates any
+in-band `kError` across all ranks inside the device prologue (< 5 us)
+without host synchronization; poisoned windows are never reset or healed.
 Close seals submissions and waits for every rank's stream to drain. A
 failed wait keeps resources alive. Once all streams are quiescent, close
 releases the windows and descriptors before reporting any protocol error.

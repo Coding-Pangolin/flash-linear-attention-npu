@@ -43,7 +43,7 @@ extern "C" int kcp_shmem_finalize(uint8_t*) { return 0; }
 int main() {
     KcpHostConfig c{0, 0, 8, 64, 1, 0, 0};
     KcpForwardPlan p{};
-    assert(kcp_host_abi_version() == 4);
+    assert(kcp_host_abi_version() == 5);
     assert(kcp_host_plan_forward(nullptr, &p) == kArgumentError);
     assert(kcp_host_plan_forward(&c, nullptr) == kArgumentError);
     for (auto world : {8U, 16U}) {
@@ -51,11 +51,13 @@ int main() {
         for (unsigned mode = 0; mode <= 6; ++mode) {
             c.exchange_mode = mode;
             assert(kcp_host_plan_forward(&c, &p) == 0);
-            assert(p.arch == 3510 && p.default_exchange_mode == 6 && p.layout_version == 1);
+            assert(p.arch == 3510 && p.default_exchange_mode == 6 && p.layout_version == 2);
             assert(p.supported_exchange_mask == 0x7e && p.supported_transport_mask == 0x7f);
             assert(p.supports_training_caches && p.descriptor_words == 5 + world && p.alignment_bytes == 2 << 20);
             const auto resolved = mode ? mode : 6;
-            assert(p.window_bytes == BuildGatherWindow(world, 64, resolved).bytes);
+            const auto w = BuildGatherWindow(world, 64, resolved);
+            assert(w.barrierA % 64 == 0 && w.barrierB % 64 == 0 && w.switchLatch % 64 == 0 && w.bytes % 64 == 0);
+            assert(p.window_bytes == w.bytes);
             const auto mb = IsLogSlotExchangeMode(resolved) ? (world == 8 ? 48 : 56) : (world == 8 ? 80 : 144);
             assert(p.heap_bytes == uint64_t(mb) << 20);
         }
@@ -86,22 +88,26 @@ int main() {
         kcp_host_finish(id, 1);
         completion = submission.epoch;
     };
+    // Verify exact CP8 (+448 B) and CP128 (+960 B) barrier region sizes with 0 B heap delta.
+    {
+        const auto w8 = BuildGatherWindow(8, 64, kExchangeHierarchicalScan);
+        assert(w8.barrierRounds == 3 && w8.bytes - (w8.completed + kLine) == 448);
+        const auto w128 = BuildGatherWindow(128, 64, kExchangeHierarchicalScan);
+        assert(w128.barrierRounds == 7 && w128.bytes - (w128.completed + kLine) == 960);
+    }
     auto refused = [&] {
         const auto epoch = active->forward.epoch;
-        assert(begin() != 0 && kcp_host_reset_window(id) != 0);
+        assert(begin() != 0);
         assert(active->forward.epoch == epoch);
     };
     int status = -1;
-    assert(kcp_host_reset_window(id) != 0);
     submit();
-    assert(kcp_host_reset_window(id) != 0 && drained == 0);
+    assert(drained == 0);
     assert(kcp_host_drain(id, &status) == 0 && status == 0);
-    assert(kcp_host_reset_window(id) == 0);
     submit();
     assert(submission.epoch == 2 && drained == 1);
     assert(kcp_host_drain(id, &status) == 0 && status == 0);
-    submit();  // New work invalidates an unused reset permission.
-    assert(kcp_host_reset_window(id) != 0);
+    submit();
     kcp_host_poison(id);
     assert(kcp_host_drain(id, &status) == 0 && status != 0);
     completion = 42;
@@ -129,19 +135,6 @@ int main() {
         }
         streamError = copyError = 0;
         completion = submission.epoch;
-        assert(kcp_host_drain(id, &status) == 0 && status == kStateError);
-        assert(kcp_host_destroy(id) == 0);
-    }
-    for (int write : {1, 2, 3}) {
-        assert(kcp_host_create(&c, peers, uid, sizeof(uid), &id) == 0);
-        submit();
-        assert(kcp_host_drain(id, &status) == 0 && status == 0);
-        writes = 0;
-        failWrite = write;
-        assert(kcp_host_reset_window(id) == 41 && writes == write);
-        failWrite = 0;
-        refused();
-        assert(kcp_host_seal(id) == 0);
         assert(kcp_host_drain(id, &status) == 0 && status == kStateError);
         assert(kcp_host_destroy(id) == 0);
     }

@@ -154,6 +154,12 @@ int main(int argc, char** argv)
     static_assert(!WirePlan{fast ^ (1LL << 49)}.valid()); // Missing version.
     static_assert(!WirePlan{fast | (1LL << 50)}.valid()); // Reserved budget.
     static_assert(WirePlan{fast}.cacheMb() == 0);
+    static_assert(kWireFlagSwitchReset == (1LL << 7) && kFlagSwitchReset == (1U << 17));
+    static_assert(!WirePlan{kWireFlagSwitchReset}.valid()); // switchReset invalid on mode 0.
+    static_assert(WirePlan{fast | kWireFlagSwitchReset}.valid());
+    static_assert(WirePlan{fast | kWireFlagSwitchReset}.switchReset());
+    static_assert(WirePlan{fast | kWireFlagSwitchReset}.mode() == kExchangeScan);
+    static_assert(WirePlan{kWireFlagSwitchReset | kExchangeAllGather}.valid());
     for (int64_t mb = 64; mb <= 8192; ++mb) {
         const int64_t bits = (mb - 1) << 50;
         WirePlan plan{fast | bits};

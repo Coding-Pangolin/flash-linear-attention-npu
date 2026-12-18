@@ -187,8 +187,11 @@ class Window(unittest.TestCase):
         return next(iter(batch._protocol_cache.values()))[2]
 
     def switches(self, count):
-        self.assertEqual(self.state.host.drain.call_count, count)
-        self.assertEqual(self.state.host.reset_window.call_count, count)
+        self.state.host.drain.assert_not_called()
+        self.vote.assert_not_called()
+        resets = sum(bool(call.args[16] & shmem._WIRE_SWITCH_RESET)
+                     for call in self.state.launch.call_args_list)
+        self.assertEqual(resets, count)
 
     def test_explicit_cache_preserves_protocol(self):
         # At 256 tokens even the smallest budget fits the full cache.
@@ -197,12 +200,15 @@ class Window(unittest.TestCase):
             self.submit(256, mode=mode)
             automatic = self.state.launch.call_args.args[16]
             self.assertEqual(automatic >> 50, 0)
+            self.assertEqual(bool(automatic & shmem._WIRE_SWITCH_RESET), mode == 6)
+            base_auto = automatic & ~shmem._WIRE_SWITCH_RESET
             for mb in (64, 1280, 8192):
                 self.cp = shmem.FlashKdaCpSession(self.state, 0, 8, 64, mr_tree=True, max_cache_mb=mb)
                 protocol = self.submit(256, mode=mode)
                 wire = self.state.launch.call_args.args[16]
+                self.assertFalse(wire & shmem._WIRE_SWITCH_RESET)
                 self.assertEqual((wire >> 50) + 1, mb)
-                self.assertEqual(wire & ((1 << 50) - 1), automatic)
+                self.assertEqual(wire & ((1 << 50) - 1), base_auto)
                 self.assertIn(wire, protocol)
                 self.assertLess(wire, 1 << 63)
 
@@ -221,21 +227,25 @@ class Window(unittest.TestCase):
             strict = self.submit(t)
         self.assertNotEqual(strict, self.submit(128, packed=True))
         self.switches(0)
+        # Single-node (N=1) MR Normal <-> MR Range is A-Lite causally reset-free (0 us).
         self.submit(128, saved=True)
         self.submit(512, saved=True)
         self.submit(128)
-        self.switches(2)
+        self.switches(0)
 
     def test_mr_stripe_and_range_width_changes(self):
+        # P0-1: MR head/range-width transitions that change physical entryStride require B2 inline switch reset.
         self.submit(128)
         self.submit(128, heads=32)
         self.switches(1)
         self.submit(128, saved=True)
         self.submit(16384, heads=64, saved=True)
         self.switches(3)
-        # The same H and Range algorithm, but a different number of batches.
         self.submit(128, saved=True)
         self.switches(4)
+        # Cross-family MR -> Flat requires B2 inline switch reset.
+        self.submit(128, mode=2)
+        self.switches(5)
 
     def test_saved_range_zero_width_is_one_full_batch(self):
         self.cp = shmem.FlashKdaCpSession(self.state, 0, 8, 64, mr_tree=True, max_cache_mb=64)
@@ -254,13 +264,16 @@ class Window(unittest.TestCase):
         self.assertEqual(ids[0][:-1], ids[1][:-1])
         self.switches(2)
 
-    def test_reset_failure_prevents_launch(self):
+    def test_switch_launch_failure_poisons_and_preserves_key(self):
         self.submit(128)
-        self.state.host.reset_window.side_effect = RuntimeError("reset failed")
-        with self.assertRaisesRegex(RuntimeError, "protocol-switch reset"):
-            self.submit(128, saved=True)
+        prior = self.state._last_window_key
+        self.state.launch.side_effect = RuntimeError("switch launch failed")
+        with self.assertRaisesRegex(RuntimeError, "switch launch failed"):
+            self.submit(128, mode=2)
+        self.assertTrue(self.state.launch.call_args.args[16] & shmem._WIRE_SWITCH_RESET)
+        self.assertEqual(self.state._last_window_key, prior)
         self.state.host.poison.assert_called_once_with(7)
-        self.state.launch.assert_called_once()
+        self.assertEqual(self.state.launch.call_count, 2)
 
     def test_bad_request_then_success_then_submission_failure(self):
         self.submit(128)

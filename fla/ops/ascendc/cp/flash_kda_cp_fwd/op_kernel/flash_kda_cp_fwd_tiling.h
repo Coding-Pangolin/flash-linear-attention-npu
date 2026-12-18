@@ -7,6 +7,8 @@ constexpr uint64_t kChunkRecurrenceWorkerBytes = 802 * 1024;
 namespace KcpShmem {
 constexpr uint32_t kRepairBankBytes = 2U * 32U * 32U * sizeof(float);
 constexpr uint32_t kRepairWorkerBytes = 2U * 2U * kRepairBankBytes;
+// WavePlan bit 17 triggers the in-stream B2 barrier + local control-plane reset prologue.
+constexpr uint32_t kFlagSwitchReset = 1U << 17;
 
 struct RuntimeMath {
     GateKind gate;

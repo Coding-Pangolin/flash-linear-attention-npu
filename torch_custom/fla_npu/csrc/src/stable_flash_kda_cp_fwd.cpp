@@ -203,12 +203,14 @@ NamedKcpForward run_kcp_fwd(
     };
     const auto pre = partition_count(pre_by_part);
     const auto post = partition_count(post_by_part);
-    const int64_t base_exchange_mode = exchange_mode & 0xFF;
+    const int64_t base_exchange_mode = exchange_mode & 0x7F;
+    const bool switch_reset = (exchange_mode & (1LL << 7)) != 0;
     // Preserve the full signed 64-bit graph attribute. ACLNN checks subfields.
     const bool logSlot = base_exchange_mode == 2 || base_exchange_mode == 5 || base_exchange_mode == 6;
     // Bits 50..62 carry the host cache budget. WirePlan validates its range.
     const int64_t protocol = exchange_mode & ((1LL << 50) - 1);
-    const bool highBitsValid = exchange_mode >= 0 && (logSlot
+    const bool highBitsValid = exchange_mode >= 0 &&
+        !(switch_reset && (base_exchange_mode == 0 || plan.epoch == 1)) && (logSlot
         ? ((protocol >> 37) == 0 || (protocol >> 49) == 1)
         : (protocol >> 8) == 0);
     auto isLogSlot = [](int64_t mode) { return mode == 2 || mode == 5 || mode == 6; };

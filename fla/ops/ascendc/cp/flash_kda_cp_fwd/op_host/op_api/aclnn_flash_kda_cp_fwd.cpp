@@ -96,8 +96,9 @@ aclnnStatus aclnnFlashKdaCpFwdGetWorkspaceSize(
         OP_LOGE_FOR_INVALID_ARGUMENT_WITH_REASON(kOpName, "layout", reason);
         return ACLNN_ERR_PARAM_INVALID;
     }
-    const int64_t baseExchange = exchangeMode & 0xFF;
-    const bool validExchange = WirePlan{exchangeMode}.valid();
+    const WirePlan wirePlan{exchangeMode};
+    const int64_t baseExchange = wirePlan.mode();
+    const bool validExchange = wirePlan.valid() && !(wirePlan.switchReset() && epoch == 1);
     const int64_t maxEpoch = (baseExchange == kExchangeHierarchicalScan)
         ? static_cast<int64_t>(kMaxMrHostEpoch)
         : static_cast<int64_t>(kMaxHostEpoch);

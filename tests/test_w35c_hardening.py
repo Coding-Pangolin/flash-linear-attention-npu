@@ -198,7 +198,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.create("AAAA", _virtual_local_world_size=2).local_world_size, 2)
 
     def test_build_capabilities_and_core_count_must_agree(self):
-        version = "switch-status-v2-mrflat64"
+        version = "switch-v5-inline-b2"
         for other in (((MARKER, OFF), "A5", 32, 64, version), ((MARKER, ON), "A5", 16, 64, version),
                       ((MARKER, ON), "A5", 32, 64, "switch-status-v1"), ((MARKER, ON), "A5", 32, 64)):
             def change(signature):
@@ -232,9 +232,9 @@ class SessionTests(unittest.TestCase):
         self.state.host.drain.return_value = 0
         self.state._flush = Mock()
         self.state.launch.side_effect = RuntimeError("launch failed")
-        with patch.object(session, "_switch_reports", return_value=()):
-            with self.assertRaisesRegex(RuntimeError, "launch failed"):
-                self.submit()
+        with self.assertRaisesRegex(RuntimeError, "launch failed"):
+            self.submit()
+        self.assertTrue(self.state.launch.call_args.args[16] & session._WIRE_SWITCH_RESET)
         self.assertIs(self.state._last_window_key, prior)
         self.assertTrue(self.state._poisoned)
         self.state.host.poison.assert_called_once_with(7)

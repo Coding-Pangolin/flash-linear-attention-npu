@@ -1,36 +1,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""A failed switch vote must never authorize a reset or a launch."""
+"""Arch D in-stream switch signaling replaces host drain/reset Gloo votes."""
 import unittest
-from unittest.mock import patch
-
-import torch
-import torch.distributed as dist
 
 from test_kcp_contract import shmem
 import test_kcp_wave43 as wave43
 
 
-class SwitchVote(unittest.TestCase):
-    def test_status_reduction(self):
-        group = object()
-        calls = []
-
-        def vote(flag, **kw):
-            self.assertIs(kw["group"], group)
-            self.assertEqual(kw["op"], dist.ReduceOp.MAX)
-            self.assertEqual(flag.device.type, "cpu")
-            self.assertEqual(flag.dtype, torch.int32)
-            self.assertFalse(flag.is_inference())
-            calls.append(flag.item())
-
-        with torch.inference_mode(), patch.object(dist, "all_reduce", side_effect=vote), \
-                patch.object(shmem, "_reports", return_value=["", None]) as reports:
-            self.assertFalse(shmem._switch_reports(group, None))
-            reports.assert_not_called()
-            self.assertEqual(shmem._switch_reports(group, ""), ["", None])
-            reports.assert_called_once_with(group, "")
-        self.assertEqual(calls, [0, 1])
-
+class SwitchInlineB2(unittest.TestCase):
     def window(self):
         w = wave43.Window()
         w.setUp()
@@ -38,33 +14,24 @@ class SwitchVote(unittest.TestCase):
         w.submit(128)
         return w
 
-    def test_two_checks_only_on_change(self):
+    def test_zero_gloo_and_bit7_only_on_incompatible_switch(self):
         w = self.window()
         w.submit(128)
-        w.vote.assert_not_called()
         w.submit(128, saved=True)
-        w.submit(128, saved=True)
-        self.assertEqual(w.vote.call_count, 2)
-        w.state.host.reset_window.assert_called_once_with(7)
+        w.switches(0)
+        w.submit(128, mode=2)
+        self.assertTrue(w.state.launch.call_args.args[16] & shmem._WIRE_SWITCH_RESET)
+        w.submit(128, mode=2)
+        self.assertFalse(w.state.launch.call_args.args[16] & shmem._WIRE_SWITCH_RESET)
+        w.switches(1)
 
-    def test_peer_reset_error_prevents_launch(self):
+    def test_failed_switch_launch_poisons_and_keeps_prior_key(self):
         w = self.window()
-        def remote_reset_error(flag, **kw):
-            if w.state.host.reset_window.called:
-                flag.fill_(1)
-        w.vote.side_effect = remote_reset_error
-        with patch.object(shmem, "_reports", return_value=[None, "bad reset"]):
-            with self.assertRaisesRegex(RuntimeError, "protocol-switch reset.*rank 1.*bad reset"):
-                w.submit(128, saved=True)
-        w.state.launch.assert_called_once()
+        prior = w.state._last_window_key
+        w.state.launch.side_effect = RuntimeError("bad launch")
+        with self.assertRaisesRegex(RuntimeError, "bad launch"):
+            w.submit(128, mode=2)
+        self.assertEqual(w.state._last_window_key, prior)
         w.state.host.poison.assert_called_once_with(7)
-
-    def test_vote_failure_preserves_local_error(self):
-        w = self.window()
-        w.state.host.drain.return_value = -3
-        w.vote.side_effect = RuntimeError("vote timed out")
-        with self.assertRaisesRegex(RuntimeError, "exchanging rank status.*status -3"):
-            w.submit(128, saved=True)
-        w.state.launch.assert_called_once()
-        w.state.host.reset_window.assert_not_called()
-        w.state.host.poison.assert_called_once_with(7)
+        with self.assertRaisesRegex(RuntimeError, "poisoned"):
+            w.submit(128, mode=2)

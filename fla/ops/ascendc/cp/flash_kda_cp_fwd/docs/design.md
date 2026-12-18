@@ -34,6 +34,17 @@ reset. A second reduction checks reset before submission. If any rank
 fails either phase, all ranks gather the existing per-rank diagnostics
 and poison the session. Unchanged windows require no switch collective.
 
+For single-node A5 CP4 and CP8, up to 64 tokens per rank (two chunks)
+whose context heuristic falls back to Flat (`exchange_mode == 2`) can reuse
+the preceding plain inference MR Normal or Range window instead of dropping
+out of MR (batches already selecting MR Normal follow normal cache sizing). The session must use
+hierarchical MR, H and K must match, and the previous width must still fit
+the current budget. Single-node windows have no Stage B, bridge or pruning.
+Local-only batches, forced FastScan, saved states, training and larger
+batches follow ordinary selection. The short-batch plan cache includes the
+previous window. The creation fingerprint distinguishes this policy before
+any rank can skip a switch. Strict agreement checks the resolved wire plan.
+
 A continuous shard intersects consecutive global intervals. Only the first
 may continue from a predecessor and only the last may continue to a successor.
 The host reports the global ID and terminal flag for each local row. Masked

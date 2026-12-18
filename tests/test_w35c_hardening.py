@@ -198,9 +198,9 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.create("AAAA", _virtual_local_world_size=2).local_world_size, 2)
 
     def test_build_capabilities_and_core_count_must_agree(self):
-        version = "switch-status-v1"
+        version = "switch-status-v2-mrflat64"
         for other in (((MARKER, OFF), "A5", 32, 64, version), ((MARKER, ON), "A5", 16, 64, version),
-                      ((MARKER, ON), "A5", 32, 64)):
+                      ((MARKER, ON), "A5", 32, 64, "switch-status-v1"), ((MARKER, ON), "A5", 32, 64)):
             def change(signature):
                 self.assertEqual(signature["fingerprint"], ((MARKER, ON), "A5", 32, 64, version))
                 return dict(signature, fingerprint=other)

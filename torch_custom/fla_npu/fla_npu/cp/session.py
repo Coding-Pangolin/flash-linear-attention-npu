@@ -23,6 +23,7 @@ KCP_LOG_SLOT_MODES = (2, 5, 6)
 # legacy native callers. Never renegotiate after submission.
 _BASIC, _FAST, _STREAM, _HIER, _HIER_WAVE, _NORMAL, _RANGE, _TWO_WAVE = range(1, 9)
 PROTOCOL_WORDS = 27
+_STICKY_MR_TOKENS = 64
 MAX_I32 = (1 << 31) - 1
 
 _FULL_MR_MB = 768
@@ -245,7 +246,7 @@ def _build_fingerprint(npu, device, abi):
     if not name and hasattr(npu, "get_device_name"):
         name = npu.get_device_name(device.index)
     # Mixed control protocols must fail the existing preflight on every rank.
-    return abi, name, cores, getattr(props, "vector_core_num", None), "switch-status-v1"
+    return abi, name, cores, getattr(props, "vector_core_num", None), f"switch-status-v2-mrflat{_STICKY_MR_TOKENS}"
 
 
 def _agree(group, signature, error=None):
@@ -552,6 +553,7 @@ class _ShmemState:
         self.launch = None
         self._submit_lock = threading.Lock()
         self._last_window_key = None
+        self._last_saved = False
         self._poisoned = False
 
     def _on_creation_stream(self):
@@ -583,7 +585,8 @@ class _ShmemState:
                self, self.saved_mr_level, session.num_heads, session.world_size, session.local_world_size, session._mr_tree,
                session._mr_radix4, session._mr_2wave, session._mr_stageb_prune,
                session._mr_dual_chassis_bridge, bool(session.topology_info.get("dual_chassis")),
-               session._max_cache_mb, session._auto_cache)
+               session._max_cache_mb, session._auto_cache,
+               self._last_window_key if batch.exchange_mode == 2 and batch.metadata.num_tokens <= _STICKY_MR_TOKENS and not self._last_saved else None)
         cache = batch._protocol_cache
         result = cache.get(key)
         if result is None:
@@ -637,6 +640,19 @@ class _ShmemState:
         # Bits 50..62 reserve zero for auto. Bias by one so 8192 fits.
         cache_bits = 0 if max_ws_mb is None else (max_ws_mb - 1) << 50
         guarded = dynamic or bool(saved_chunks) or (base_mode == 6 and not mr_tree)
+        # The context's short-chain Flat choice is a heuristic. Only a live
+        # single-node MR window can override it. Its accepted rolling width
+        # already passed the stripe and phase checks for this exact K and H.
+        sticky_width = 0
+        old = getattr(self, "_last_window_key", None)
+        if (tokens <= _STICKY_MR_TOKENS and old and old[0] == 6 and old[1] in (_NORMAL, _RANGE)
+                and world == k_local and world in (4, 8) and old[2:4] == (k_local, actual_heads)
+                and self.exchange_mode == 6 and base_mode == 2 and fast_a5 and mr_tree and not self.force_fast
+                and not (self._last_saved or save_training or saved_chunks)):
+            # K == world excludes Stage B, pruning, bridge and radix-4.
+            width = old[5] or actual_heads
+            if width <= _cache_capacity(tokens, workers, self.mix_reserve, max_ws_mb, guarded, mr_heads=actual_heads):
+                base_mode, sticky_width = 6, width
         span_all_ranks = (len(batch.metadata.global_cu_seqlens) == 2)
         enhanced = False
         mr_active = False
@@ -673,7 +689,7 @@ class _ShmemState:
                         mr_flags |= 1 << 17
                 if enhanced and max_ws_mb is not None:
                     max_ws_mb = min(max_ws_mb, _FULL_MR_MB)
-                mr_batch_heads = _compute_mr_batch_heads(
+                mr_batch_heads = sticky_width or _compute_mr_batch_heads(
                     tokens, actual_heads, k_local, workers=workers, reserve_bytes=self.mix_reserve,
                     max_total_ws_mb=max_ws_mb, guarded=guarded,
                 )
@@ -890,6 +906,7 @@ class _ShmemState:
                 self._poison()
                 raise
             self._last_window_key = window_reset_key
+            self._last_saved = save_training or return_intermediate_states
             return result
 
     def check_completion(self):

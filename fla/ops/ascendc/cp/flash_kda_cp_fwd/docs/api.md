@@ -45,10 +45,7 @@ through flat scan. It defaults to `False`.
 
 | Variable | Purpose |
 | --- | --- |
-| `FLA_NPU_KCP_STRICT_AGREE` | `1` enables Gloo validation of contexts and forwards by default. |
-| `FLA_NPU_KCP_TRACE_KEY` | `1` prints the kernel ID and protocol during host tiling. |
-| `ACLSHMEM_UDMA_QPS` | SHMEM queue pairs. Use 1 for validation. |
-| `FLA_NPU_KCP_UDMA_QPS` | KCP queue pairs. Keep aligned with SHMEM, default 1. |
+| `FLA_NPU_KCP_TRACE_KEY` | `1` prints the kernel ID and protocol during host tiling (the sole KCP runtime env var). |
 | `SHMEM_UID_SOCK_IFNAME` | Explicit SHMEM bootstrap interface. Takes precedence over both fallbacks. |
 | `GLOO_SOCKET_IFNAME` | First bootstrap fallback, skipping `lo` and `lo0`. |
 | `HCCL_SOCKET_IFNAME` | Second bootstrap fallback, also skipping `lo` and `lo0`. |
@@ -126,8 +123,7 @@ a required keyword argument. The fourteen remaining fields are
 `H0, aqk, akk, gk, w, qg, kg, v_new, h, q_hat, k_hat, q_rstd, k_rstd, beta_eff`.
 The default layout is BSND. Stable forwards
 the caller's layout to ACLNN and describes each input with its original
-storage offset and strides. TND and NTD take three-dimensional Q/K/V and
-return token-major output. Native row loads consume the view in window-sized
+storage offset and strides. Output `out` is always `BSND` (`[1, T, H, D]`) for 4D inputs (`BNSD`/`BSND`) and token-major `TND` (`[T, H, D]`) for 3D inputs (`TND`/`NTD`). Native row loads consume the view in window-sized
 tiles. The private Stable `_kcp_fwd` receives the session ID and stream,
 then the local inputs, boundaries, counts and forward options. The session
 verifies the local PE and world size after SHMEM initialization and supplies
@@ -198,7 +194,7 @@ working device links. The session reports bootstrap or connection
 failures before it can dispatch the forward operator.
 On Ascend950, build the wheel against the SHMEM library for the deployed
 RoCE NIC. KCP uses the backend recorded by the linked SHMEM build. For a
-prebuilt library without a CMake cache, set `FLA_KCP_A5_RDMA_BACKEND`
+prebuilt library without a CMake cache, set `KCP_A5_RDMA_BACKEND (CMake option)`
 to the library's `XSCALE` or `HNS_1825` backend when building the wheel.
 Deploy that same SHMEM backend with the wheel.
 See [forward validation](validation.md) for the platform test matrix.

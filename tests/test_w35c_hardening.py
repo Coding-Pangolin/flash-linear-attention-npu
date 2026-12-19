@@ -20,8 +20,6 @@ SCHEDULE = (KERNEL / "forward_schedule.h").read_text()
 EXEC = (ROOT / "torch_custom/fla_npu/csrc/include/stable/exec.h").read_text()
 TILING = (OP / "op_host/op_tiling/flash_kda_cp_fwd_tiling.cpp").read_text()
 MARKER = "flaKcpForward24KeyAbi"
-ON = "flaKcpForwardReuseZeroTailOn"
-OFF = "flaKcpForwardReuseZeroTailOff"
 
 
 def load(name):
@@ -113,7 +111,7 @@ class SessionTests(unittest.TestCase):
         torch.distributed = self.dist
         self.stable = NS(_nowait_allowed=lambda: False, _layer_context=lambda: None)
         self.elf = Mock(return_value={"aclnnFlashKdaCpFwdGetWorkspaceSize", "aclnnFlashKdaCpFwd",
-                                     "flaKcpForwardInitialStateAbi", MARKER, ON})
+                                     "flaKcpForwardInitialStateAbi", MARKER})
         modules = {"torch": torch, "torch.distributed": self.dist,
                    "_w35c.ops.ascendc": NS(_stable=self.stable),
                    "_w35c._op_abi": NS(elf_exported_symbols=self.elf)}
@@ -199,21 +197,17 @@ class SessionTests(unittest.TestCase):
 
     def test_build_capabilities_and_core_count_must_agree(self):
         version = "switch-v5-inline-b2"
-        for other in (((MARKER, OFF), "A5", 32, 64, version), ((MARKER, ON), "A5", 16, 64, version),
-                      ((MARKER, ON), "A5", 32, 64, "switch-status-v1"), ((MARKER, ON), "A5", 32, 64)):
+        for other in (((MARKER,), "A5", 32, 64, version), ((MARKER,), "A5", 16, 64, version),
+                      ((MARKER,), "A5", 32, 64, "switch-status-v1"), ((MARKER,), "A5", 32, 64)):
             def change(signature):
-                self.assertEqual(signature["fingerprint"], ((MARKER, ON), "A5", 32, 64, version))
+                self.assertEqual(signature["fingerprint"], ((MARKER,), "A5", 32, 64, version))
                 return dict(signature, fingerprint=other)
             self.change = change
             with self.assertRaisesRegex(ValueError, "disagree.*build fingerprint"):
                 self.create("AA")
             self.opener.assert_not_called()
         self.change = lambda signature: signature
-        self.elf.return_value.remove(ON)
-        with self.assertRaisesRegex(ValueError, "protocol marker"):
-            self.create("AA")
-        self.elf.return_value.add(OFF)
-        self.assertEqual(session._check_kcp_forward_abi(), (MARKER, OFF))
+        self.assertEqual(session._check_kcp_forward_abi(), (MARKER,))
 
     def test_agreed_cache_budget(self):
         self.change = lambda signature: dict(signature, max_cache_mb=768)

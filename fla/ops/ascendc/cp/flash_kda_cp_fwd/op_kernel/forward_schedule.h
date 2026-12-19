@@ -211,15 +211,11 @@ __aicore__ inline void RunFlat(const GatherForward& p, Compute& work, uint32_t w
     // A packed rank can receive for its first sequence and start a different
     // sequence in its tail. Its seeded or zero-start forward already produces E.
     const bool reuseTail = !p.relativeScores && p.postNumRanks != 0 && (!incoming || p.segments > 1);
-    const bool directRelay = (p.scanFlags & 1U) && p.prepareCacheChunks != 0 && p.postNumRanks != 0 &&
-        p.segments == 1 && p.rank - p.firstSource == 1U;
+    // Wave 57-lite (expB): disable r1 serial directRelay so all ranks run O(log P) doubling.
+    const bool directRelay = false;
     bool ranTrailingLocalSegments = false;
     bool seg0CacheReady = false;
     PrepareScan<Cube, true>(p, work, worker, lane, reuseTail, directRelay, ranTrailingLocalSegments, seg0CacheReady);
-    if (directRelay) {
-        RunDirectRelayForward<Cube>(p, work, worker, lane);
-        return;
-    }
     bool deferredRelease = false;
     bool scanHealthy = true;
     bool ranPackedMiddle = false;
@@ -417,7 +413,7 @@ __aicore__ inline void RunGeneric(const GatherForward& p, Compute& work, uint32_
     const bool reuseTail = p.hasInitialState && p.postNumRanks != 0U &&
         (!incoming || p.segments > 1U);
 #endif
-    const bool cached = !scan && incoming && p.prepareCacheChunks != 0U;
+    const bool cached = !scan && incoming && p.prepareCacheChunks != 0U && p.segments == 1U;
     if (cached && compute) {
         work.PrepareGather();
     }

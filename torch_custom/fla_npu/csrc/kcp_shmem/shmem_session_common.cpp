@@ -55,15 +55,7 @@ int KcpShmem::InitializeShmem(const uint8_t* bytes, size_t capacity,
         default: return ACLSHMEM_INVALID_VALUE;
     }
     if ((static_cast<uint32_t>(engine) & static_cast<uint32_t>(ACLSHMEM_DATA_OP_UDMA)) != 0U) {
-        uint32_t qpNum = 1U;
-        if (const char* envQps = std::getenv("FLA_NPU_KCP_UDMA_QPS")) {
-            char* end = nullptr;
-            const unsigned long parsed = std::strtoul(envQps, &end, 10);
-            if (end != envQps && *end == '\0' && parsed >= 1UL) {
-                qpNum = static_cast<uint32_t>(parsed > ACLSHMEM_MAX_QP_NUM ? ACLSHMEM_MAX_QP_NUM : parsed);
-            }
-        }
-        status = aclshmemx_set_qp_num(ACLSHMEM_DATA_OP_UDMA, qpNum);
+        status = aclshmemx_set_qp_num(ACLSHMEM_DATA_OP_UDMA, 1U);
         if (status != ACLSHMEM_SUCCESS) {
             return status;
         }

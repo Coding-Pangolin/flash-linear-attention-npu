@@ -73,7 +73,7 @@ class InitialStateTests(unittest.TestCase):
         self.peer_differs = False
         self.flags = []
         self.libs = {"opp": {"aclnnFlashKdaCpFwdGetWorkspaceSize", "aclnnFlashKdaCpFwd",
-                             MARKER, "flaKcpForward24KeyAbi", "flaKcpForwardReuseZeroTailOn", "flaKcpForwardWave35BAbi"}}
+                             MARKER, "flaKcpForward24KeyAbi", "flaKcpForwardWave35BAbi"}}
         stable = NS(_nowait_allowed=lambda: False, _layer_context=lambda: {"libraries": tuple(self.libs)})
         abi = NS(elf_exported_symbols=lambda path, prefixes: self.libs[str(path)])
         modules = {"torch": torch, "torch.distributed": dist, "torch_npu": NS(get_npu_format=lambda t: t.fmt),

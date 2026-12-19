@@ -55,12 +55,6 @@ void flaKcpForwardSavedMrA2() {}
 // Capability marker for Wave 35-B fast-flag math policies.
 void flaKcpForwardWave35BAbi() {}
 
-// Inspected from this OPP's dynamic symbol table at session creation.
-#if defined(KCP_SHMEM_REUSE_ZERO_TAIL)
-void flaKcpForwardReuseZeroTailOn() {}
-#else
-void flaKcpForwardReuseZeroTailOff() {}
-#endif
 
 aclnnStatus aclnnFlashKdaCpFwdGetWorkspaceSize(
     const aclTensor* q, const aclTensor* k, const aclTensor* v, const aclTensor* gate,

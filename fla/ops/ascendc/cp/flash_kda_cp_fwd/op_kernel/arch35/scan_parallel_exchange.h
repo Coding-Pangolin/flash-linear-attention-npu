@@ -1022,7 +1022,8 @@ __aicore__ inline GM_ADDR RunFastScanForward(
         ranPackedMiddleOut = true;
     }
 
-    const bool skipR0ToR2 = ((p.scanFlags & 1U) != 0U);
+    // Wave 57-lite (expB): directRelay is disabled, so r0->r2 MUST NOT be skipped.
+    const bool skipR0ToR2 = false;
     const bool skipR0Round0 = (pre == 0U) && tailForwardReady && IsWavePipelinedTailSplit(p);
     bool preComposed01 = false;
     for (uint32_t distance = 1, slot = 0; distance <= limit; distance <<= 1, ++slot) {

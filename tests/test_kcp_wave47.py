@@ -36,8 +36,6 @@ class Wave47(unittest.TestCase):
 
     def test_default_and_explicit_false_are_local(self):
         for options in ({}, {"strict_agree": False}):
-            if options:
-                os.environ["FLA_NPU_KCP_STRICT_AGREE"] = "1"
             cp = self.session(**options)
             with patch.object(shmem, "_agree", wraps=shmem._agree) as agree:
                 dense = metadata.build_flash_kda_cp_context(None, session=cp, tokens_per_rank=16)
@@ -56,9 +54,7 @@ class Wave47(unittest.TestCase):
             self.assertEqual(value, ((0, 8, 32), None))
             out[:] = [((0, 16, 32), None), value]
 
-        for options in ({"strict_agree": True}, {}):
-            if not options:
-                os.environ["FLA_NPU_KCP_STRICT_AGREE"] = "1"
+        for options in ({"strict_agree": True},):
             cp = self.session(**options)
             with patch.object(dist, "all_gather_object", side_effect=mismatch) as gather:
                 with self.assertRaisesRegex(ValueError, "CP ranks disagree"):
@@ -108,8 +104,10 @@ class Wave47(unittest.TestCase):
     def test_runtime_environment_allowlist(self):
         host = ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host"
         cp = ROOT / "torch_custom/fla_npu/fla_npu/cp"
+        csrc = ROOT / "torch_custom/fla_npu/csrc/kcp_shmem"
         native = "\n".join(p.read_text() for p in host.rglob("*") if p.suffix in (".cpp", ".h"))
         self.assertEqual(re.findall(r'getenv\((.*?)\)', native), ['"FLA_NPU_KCP_TRACE_KEY"'])
+        shmem_c = "\n".join(p.read_text() for p in csrc.rglob("*") if p.suffix in (".cpp", ".h"))
+        self.assertEqual(re.findall(r'getenv\((.*?)\)', shmem_c), [])
         python = "\n".join(p.read_text() for p in cp.rglob("*.py"))
-        self.assertEqual(set(re.findall(r'FLA_NPU_\w+', python)),
-                         {"FLA_NPU_KCP_STRICT_AGREE", "FLA_NPU_KCP_UDMA_QPS", "FLA_NPU_OP_API_LIBS"})
+        self.assertEqual(set(re.findall(r'FLA_NPU_\w+', python)), {"FLA_NPU_OP_API_LIBS"})

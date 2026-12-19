@@ -122,6 +122,7 @@ static __aicore__ __attribute__((noinline)) bool RunSwitchResetPrologue(const Ga
 #elif defined(__DAV_C310_CUBE__) || defined(__DAV_C220_CUBE__)
     const uint32_t worker = GetBlockIdx();
     if (worker >= p.workers) {
+        // Out-of-bounds AIC participates in no work and matches AIV !compute return.
         return true;
     }
     CrossCoreWaitFlag<4, PIPE_MTE2>(kSwitchPrologueReady);

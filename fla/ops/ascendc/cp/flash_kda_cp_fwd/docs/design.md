@@ -206,9 +206,9 @@ Log-Slot 布局（`signals = ceil(log2(R))`，`slots = signals + 1`）支持跨 
 ### 4.2 多核协作与跨卡协议（`forward_schedule.h` & `scan_parallel_exchange.h`）
 
 - **单机多波流式（`RunMultiWaveStream`）**：发送方计算 AIV 并行 `PutUbSliceMteDirect` 推送 `UB[0..32 KiB)` 至下游 `Slot(0)`，`SyncAll` 后由控制核发 `ready[w]`；`r1..r_{W-1}` 在等待 Wave 0 期间执行 `prePrepLookahead` 提前准备 Wave 1，`H >= 96` 时在 MTE 推送后启动 `nextPrepWave` 保护 `UB[0..32 KiB)`。
-- **倍增扫描（`RunFastScanForward`）**：`O(log R)` 轮多核并行 MTE 推送；`r1` 通过 `directRelay` 跳过额外摘要计算直接零拷贝转发 `E01`；在 `CP8` 的 `r6/r7` 上利用 `dist=4` 等待窗口提前完成 `Slot(0) = Slot(0) o Slot(1)` 预复合。
+- **倍增扫描（`RunFastScanForward`）**：`O(log R)` 轮多核并行 MTE 推送；Wave 57-lite（expB）起关闭 `r1` 串行 `directRelay` 及 `skipR0ToR2` 以消除 `CP>=4` 级联堵死，全员执行 `O(log R)` 倍增扫描；在 `CP8` 的 `r6/r7` 上利用 `dist=4` 等待窗口提前完成 `Slot(0) = Slot(0) o Slot(1)` 预复合。
 - **分层扫描（`RunHierWaveOverlap` / `RunHierarchicalScanForward`）**：支持单机虚拟 `2 x K MTE` 与多机 `N x K`（Stage A 机内 MTE 倍增 -> Stage B 跨机条带化 RoCE/UDMA 倍增 -> Stage C 机内 MTE/UDMA 拼装 + 仿射合并 + `KcpCachedForward`）。
-- **多引擎与 Multi-QP UDMA 传输（`slot_transport.h` / `session.py`）**：默认根据拓扑选择传输引擎，支持通过 `engine="mte-udma"` 启用硬件 UDMA（`FLA_NPU_KCP_UDMA_QPS` 默认安全值 `1`，支持 `1..56`），采用 `UdmaLaneId` 1:1 核-QP 映射与定向 64B `UdmaFlushQpCtx` + `O(1)` `UdmaQpPutAndQuiet`，彻底消除 `O(world)` 静默开销以支撑超节点 CP128。
+- **多引擎与 Multi-QP UDMA 传输（`slot_transport.h` / `session.py`）**：默认根据拓扑选择传输引擎，支持通过 `engine="mte-udma"` 启用硬件 UDMA（C++ 初始化固定 `aclshmemx_set_qp_num(ACLSHMEM_DATA_OP_UDMA, 1U)` 锁死 `QP=1`，无需环境变量），采用 `UdmaLaneId` 1:1 核-QP 映射与定向 64B `UdmaFlushQpCtx` + `O(1)` `UdmaQpPutAndQuiet`，彻底消除 `O(world)` 静默开销以支撑超节点 CP128。
 - **Packed 变长与训练边界防护**：`ready[0]` 携带线缆自描述载荷类型防跨卡半波错位；`RunCachedSegment` 在 `h0 != nullptr` 时严格关闭半段双流快路径。
 
 ### 4.3 Host Stable-ABI 低开销派发（`torch_custom/fla_npu/`）

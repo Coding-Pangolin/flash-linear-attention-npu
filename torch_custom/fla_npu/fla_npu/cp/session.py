@@ -200,16 +200,12 @@ def _check_kcp_forward_abi(libraries=None):
         libraries = _kcp_forward_libraries()
     marker = "flaKcpForwardInitialStateAbi"
     required = ("aclnnFlashKdaCpFwdGetWorkspaceSize", "aclnnFlashKdaCpFwd", marker, "flaKcpForward24KeyAbi")
-    capabilities = ("flaKcpForwardReuseZeroTailOn", "flaKcpForwardReuseZeroTailOff")
     missing = set(required) - libraries.keys()
     if missing:
         raise RuntimeError("install a matching KCP forward OPP. Missing: " + ", ".join(sorted(missing)))
     if len({libraries[name] for name in required}) != 1:
         raise RuntimeError("KCP forward requires its workspace query, launch and ABI marker in the same OPP")
-    flags = [name for name in capabilities if libraries.get(name) == libraries[marker]]
-    if len(flags) != 1:
-        raise RuntimeError("install a matching KCP forward OPP with a unique zero-tail protocol marker")
-    return "flaKcpForward24KeyAbi", flags[0]
+    return ("flaKcpForward24KeyAbi",)
 
 
 def _probe_kcp_forward_caps(libraries):
@@ -503,7 +499,7 @@ def _needs_window_switch_reset(prev_key, curr_key, world):
             and prev_key[1] in (_NORMAL, _RANGE) and curr_key[1] in (_NORMAL, _RANGE)
             and prev_key[2] == curr_key[2]
             and prev_key[4] == curr_key[4]
-            and prev_key[7] == curr_key[7]
+            and prev_key[7] == curr_key[7]  # MR entryStride/layout guard (see _mr_same_physical_stride for key[8:])
             and _mr_same_physical_stride(prev_key, curr_key)):
         num_nodes = world // curr_key[2]
         prev_span = prev_key[6] or num_nodes
@@ -1087,7 +1083,9 @@ def _probe_superpod_topology(device_index):
         ch_id = _grab("Chassis ID")
         srv_idx = _grab("Server Index")
         return (sp_id, ch_id, srv_idx, phys_id)
-    except Exception:
+    except Exception as exc:
+        import warnings
+        warnings.warn(f"KCP spod-info probe failed for physical NPU {phys_id} ({exc}); falling back to mte-udma / no mr_radix4", RuntimeWarning, stacklevel=2)
         return (None, None, None, phys_id)
 
 
@@ -1187,7 +1185,7 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
                                 max_tokens_per_rank=None, enable_training=False, control_group=None,
                                 engine: str | None = None, exchange_mode: str | None = None,
                                 max_cache_mb: int | None = None, multiroot: bool | None = None,
-                                strict_agree: bool | None = None, mr_radix4: bool | None = None,
+                                strict_agree: bool = False, mr_radix4: bool | None = None,
                                 mr_2wave: bool = False, mr_force: bool = False,
                                 mr_dual_chassis_bridge: bool = False, mr_stageb_prune: bool = True,
                                 force_fast_scan: bool = False, _virtual_local_world_size: int | None = None):
@@ -1196,8 +1194,8 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
     A5 defaults to hierarchical_scan with multiroot enabled. engine,
     exchange_mode, multiroot, mr_* and force_fast_scan tune A5 scheduling.
     max_cache_mb accepts 64..8192 MiB. None selects the full-core-first
-    policy with a 2560 MiB ceiling. strict_agree defaults to the diagnostic
-    FLA_NPU_KCP_STRICT_AGREE switch. Schedule options are session-local.
+    policy with a 2560 MiB ceiling. strict_agree enables strict agreement
+    checks (default False). Schedule options are session-local.
     """
     import torch
     import torch.distributed as dist
@@ -1209,9 +1207,6 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
     mode = "auto" if engine is None else engine
     if exchange_mode is None:
         exchange_mode = "hierarchical_scan"
-    if strict_agree is None:
-        strict_agree = os.environ.get("FLA_NPU_KCP_STRICT_AGREE", "0") == "1"
-    udma_qps = os.environ.get("FLA_NPU_KCP_UDMA_QPS", "1")
     virtual = _virtual_local_world_size is not None
     prepared = topology = signature = error = None
     try:
@@ -1277,11 +1272,10 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         libraries = _kcp_forward_libraries()
         fingerprint = _build_fingerprint(torch.npu, device, _check_kcp_forward_abi(libraries))
         platform_limits, saved_mr_level = _probe_kcp_forward_caps(libraries)
-        platform_limits += (fingerprint[0][1] == "flaKcpForwardReuseZeroTailOn", force_fast_scan)
+        platform_limits += (True, force_fast_scan)
         signature = dict(arch=plan.arch, engine=mode, num_heads=num_heads, exchange_mode=exchange_mode,
                          local_world_size=local_world_size, max_tokens_per_rank=max_tokens_per_rank,
                          enable_training=enable_training,
-                         udma_qps=udma_qps if mode == "auto" or transport in (0, 5) else "1",
                          mr_radix4=mr_radix4, max_cache_mb=max_cache_mb, virtual=virtual,
                          platform_limits=platform_limits, saved_mr_level=saved_mr_level,
                          supports_training_caches=bool(plan.supports_training_caches), fingerprint=fingerprint, **switches)
@@ -1348,6 +1342,9 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         and len({r[3] for r in topo_reports[:world // 2]}) == 1
         and len({r[3] for r in topo_reports[world // 2:]}) == 1
     )
+    if is_superpod and not same_chassis and not dual_chassis:
+        import warnings
+        warnings.warn("KCP dual_chassis disabled: topology is not two uniform single-chassis halves", RuntimeWarning, stacklevel=2)
     # P0-2: Radix-4 auto-gating: default ON only in confirmed SuperPoD UB domain with N >= 4.
     if mr_radix4 is None:
         mr_radix4 = bool(is_superpod and num_nodes >= 4)

@@ -5,7 +5,6 @@ from contextlib import nullcontext
 from datetime import timedelta
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 from types import SimpleNamespace as NS

@@ -5,7 +5,8 @@ function(kcp_add_shmem_rdma_option op_name shmem_root)
         return()
     endif()
 
-    string(TOUPPER "$ENV{FLA_KCP_A5_RDMA_BACKEND}" requested)
+    set(KCP_A5_RDMA_BACKEND "" CACHE STRING "Optional Ascend950 SHMEM RDMA backend (XSCALE or HNS_1825)")
+    string(TOUPPER "${KCP_A5_RDMA_BACKEND}" requested)
     # Match the Host companion's library search order. A symlink to a source
     # build lets us read the cache of the library that will actually be linked.
     foreach(lib_dir lib kcp-build/lib)
@@ -27,7 +28,7 @@ function(kcp_add_shmem_rdma_option op_name shmem_root)
             message(FATAL_ERROR "The selected SHMEM library was built without RDMA")
         endif()
         if(backend AND NOT "${requested}" STREQUAL "${backend}")
-            message(FATAL_ERROR "FLA_KCP_A5_RDMA_BACKEND=${requested} conflicts with SHMEM's ${backend}")
+            message(FATAL_ERROR "KCP_A5_RDMA_BACKEND=${requested} conflicts with SHMEM's ${backend}")
         endif()
         set(backend "${requested}")
     endif()

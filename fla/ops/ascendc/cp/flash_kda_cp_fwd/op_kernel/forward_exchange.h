@@ -172,9 +172,7 @@ __aicore__ inline __attribute__((always_inline)) bool LatchScanRound(
 #if defined(__DAV_C310_VEC__)
 __aicore__ inline void TraceGather(uint32_t stage)
 {
-#if defined(KCP_SHMEM_SCAN_TIMESTAMPS)
-    PrintTimeStamp(0x10020U + stage);
-#endif
+    (void)stage;
 }
 
 // Uniform across AIVs. Keep the original control-lane path for mixed transports.
@@ -373,7 +371,8 @@ __aicore__ inline bool CanPrepareScanControl(const GatherForward& p, uint32_t pr
 
 __aicore__ inline void ScanRelease(const GatherForward& p, uint32_t pre, bool healthy)
 {
-    const bool skipR0ToR2 = ((p.scanFlags & 1U) != 0U) && (pre == 2U);
+    // Wave 57-lite (expB): directRelay is disabled, so r0->r2 credit release MUST match.
+    const bool skipR0ToR2 = false;
     if (healthy) {
         for (uint32_t distance = 1, slot = 0; distance <= pre; distance <<= 1, ++slot) {
             if (skipR0ToR2 && distance == 2U) {

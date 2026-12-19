@@ -38,7 +38,7 @@ class Bootstrap(unittest.TestCase):
             patch.object(dist, "broadcast_object_list", side_effect=self.broadcast),
             patch.object(shmem, "_control_group", return_value=self.group),
             patch.object(shmem, "_kcp_forward_libraries", return_value={}),
-            patch.object(shmem, "_check_kcp_forward_abi", return_value=("abi", "flaKcpForwardReuseZeroTailOn")),
+            patch.object(shmem, "_check_kcp_forward_abi", return_value=("abi",)),
             patch.object(shmem, "_probe_kcp_forward_caps", return_value=((True, 32, 16 << 20, 0), 2)),
             patch.object(shmem, "_probe_superpod_topology", return_value=(1, 0, 0, 0)),
             patch.object(shmem, "_register_barrier_stream"),
@@ -99,7 +99,6 @@ class Bootstrap(unittest.TestCase):
         self.host.uid.assert_not_called()
 
     def test_three_rounds_saved_mr_and_overrides(self):
-        os.environ["FLA_NPU_KCP_STRICT_AGREE"] = "1"
         cp = self.create(engine="auto", exchange_mode="hierarchical_scan", strict_agree=False,
                          multiroot=True, max_cache_mb=512)
         self.assertEqual(self.rounds, ["gather", "broadcast", "gather"])
@@ -110,7 +109,7 @@ class Bootstrap(unittest.TestCase):
         self.assertFalse(cp._shmem.strict_agree)
         self.assertEqual(cp._max_cache_mb, 512)
         self.rounds.clear()
-        cp = self.create(engine="rdma", exchange_mode="ptp_scan_em", multiroot=False)
+        cp = self.create(engine="rdma", exchange_mode="ptp_scan_em", multiroot=False, strict_agree=True)
         self.assertEqual(self.rounds, ["gather", "broadcast", "gather"])
         self.assertFalse(cp._mr_tree)
         self.assertTrue(cp._shmem.strict_agree)

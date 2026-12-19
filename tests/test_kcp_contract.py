@@ -308,7 +308,7 @@ class KcpContractTests(unittest.TestCase):
         features = torch.zeros(1, 5, 3, 128)
         beta = torch.zeros(1, 5, 3)
         npu = SimpleNamespace(device=lambda _: nullcontext(), current_stream=lambda _: stream)
-        with (patch.dict(os.environ, {"FLA_NPU_KCP_STRICT_AGREE": "1"}),
+        with (patch.dict(os.environ, {}, clear=False),
               patch.object(torch, "npu", npu, create=True),
               patch.object(flash, "_prepare_inputs", side_effect=prepare),
               patch.object(flash, "_agree_forward") as agree,
@@ -327,7 +327,7 @@ class KcpContractTests(unittest.TestCase):
         raw = dict(use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True,
                    use_gate_in_kernel=True, safe_gate=True)
         features.requires_grad_()
-        with (patch.dict(os.environ, {"FLA_NPU_KCP_STRICT_AGREE": "1"}),
+        with (patch.dict(os.environ, {}, clear=False),
               torch.enable_grad(), patch.object(torch, "npu", npu, create=True),
               patch.object(flash, "_prepare_inputs", side_effect=prepare),
               patch.object(flash, "_agree_forward") as agree):
@@ -370,7 +370,7 @@ class KcpContractTests(unittest.TestCase):
             self.assertIn("require Ascend 950", str(agree.call_args.args[2]))
             forward.assert_not_called()
         state.supports_training_caches = True
-        with (patch.dict(os.environ, {"FLA_NPU_KCP_STRICT_AGREE": "1"}),
+        with (patch.dict(os.environ, {}, clear=False),
               patch.object(torch, "npu", npu, create=True),
               patch.object(flash, "_agree_forward", side_effect=ValueError("collective rejection")) as agree,
               patch.object(state, "_forward") as forward):
@@ -383,7 +383,7 @@ class KcpContractTests(unittest.TestCase):
             self.assertIn("lower_bound is required", agree.call_args.args[2])
             forward.assert_not_called()
         npu.is_current_stream_capturing = lambda: True
-        with (patch.dict(os.environ, {"FLA_NPU_KCP_STRICT_AGREE": "1"}),
+        with (patch.dict(os.environ, {}, clear=False),
               patch.object(torch, "npu", npu, create=True),
               patch.object(flash, "_agree_forward") as agree,
               patch.object(state, "_forward") as forward):
@@ -424,7 +424,7 @@ class KcpContractTests(unittest.TestCase):
             pre_num_ranks_by_part=pre, post_num_ranks_by_part=post, exchange_mode=2, batch_id=1,
         )
         npu = SimpleNamespace(device=lambda _: nullcontext(), current_stream=lambda _: stream)
-        with (patch.dict(os.environ, {"FLA_NPU_KCP_STRICT_AGREE": "1"}, clear=False),
+        with (patch.dict(os.environ, {}, clear=False),
               patch.object(torch, "npu", npu, create=True),
               patch.dict(sys.modules, {"torch_npu": SimpleNamespace(get_npu_format=lambda _: 0)}),
               patch.object(flash, "_agree_forward", side_effect=AssertionError("should not call Gloo")) as agree,

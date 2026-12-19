@@ -10,45 +10,15 @@ if(BUILD_OPEN_PROJECT)
     target_sources(op_host_aclnnInner PRIVATE flash_kda_cp_fwd_def.cpp)
 endif()
 add_modules_sources(OPTYPE flash_kda_cp_fwd ACLNNTYPE aclnn_inner)
-set(_kcp_stage_options)
-if("$ENV{FLA_KCP_PROFILE_STAGE}" STREQUAL "1")
-    list(APPEND _kcp_stage_options -DASCENDC_TIME_STAMP_ON -DKCP_SHMEM_SCAN_TIMESTAMPS)
+option(KCP_PROFILE_STAGE "Enable in-kernel KCP stage cycle tracing (stage_trace.h)" OFF)
+set(_kcp_stage_options -DKCP_SHMEM_SCAN_L1_SUMMARY -DKCP_SHMEM_REUSE_ZERO_TAIL -DKCP_SHMEM_SCAN_SCORE_OVERLAP -DKCP_SHMEM_SCAN_RELEASE_DELTA)
+if(KCP_PROFILE_STAGE)
+    list(APPEND _kcp_stage_options -DKCP_STAGE_TRACE)
 endif()
-if("$ENV{FLA_KCP_SCAN_PREPARE_RECEIVER}" STREQUAL "1")
-    list(APPEND _kcp_stage_options -DKCP_SHMEM_SCAN_PREPARE_RECEIVER)
-    if("$ENV{FLA_KCP_SCAN_PREPARE_MTE_CONTROL}" STREQUAL "1")
-        list(APPEND _kcp_stage_options -DKCP_SHMEM_SCAN_PREPARE_MTE_CONTROL)
-    endif()
-endif()
-# Use the L1 summary by default. An explicit 0 selects the GM baseline.
-set(_kcp_l1_summary OFF)
-if("$ENV{FLA_KCP_SCAN_L1_SUMMARY}" STREQUAL "" OR "$ENV{FLA_KCP_SCAN_L1_SUMMARY}" STREQUAL "1")
-    set(_kcp_l1_summary ON)
-endif()
-if("$ENV{FLA_KCP_REUSE_ZERO_TAIL}" STREQUAL "1" AND NOT _kcp_l1_summary)
-    message(FATAL_ERROR "FLA_KCP_REUSE_ZERO_TAIL=1 requires FLA_KCP_SCAN_L1_SUMMARY=1")
-endif()
-if(_kcp_l1_summary AND NOT "$ENV{FLA_KCP_REUSE_ZERO_TAIL}" STREQUAL "0")
-    list(APPEND _kcp_stage_options -DKCP_SHMEM_REUSE_ZERO_TAIL)
-    set_property(SOURCE
-        "${CMAKE_CURRENT_LIST_DIR}/op_api/aclnn_flash_kda_cp_fwd.cpp"
-        "${CMAKE_CURRENT_LIST_DIR}/op_tiling/flash_kda_cp_fwd_tiling.cpp"
-        APPEND PROPERTY COMPILE_DEFINITIONS KCP_SHMEM_REUSE_ZERO_TAIL)
-endif()
-if(_kcp_l1_summary)
-    list(APPEND _kcp_stage_options -DKCP_SHMEM_SCAN_L1_SUMMARY)
-    # Share K/K score lookahead between AllGather and Scan on the A5 L1 path.
-    if("$ENV{FLA_KCP_SCAN_SCORE_OVERLAP}" STREQUAL "" OR "$ENV{FLA_KCP_SCAN_SCORE_OVERLAP}" STREQUAL "1")
-        list(APPEND _kcp_stage_options -DKCP_SHMEM_SCAN_SCORE_OVERLAP)
-        if(NOT "$ENV{FLA_KCP_SCAN_RELEASE_DELTA}" STREQUAL "0")
-            list(APPEND _kcp_stage_options -DKCP_SHMEM_SCAN_RELEASE_DELTA)
-        endif()
-    endif()
-    if(("$ENV{FLA_KCP_SCAN_SCORE_OVERLAP}" STREQUAL "" OR "$ENV{FLA_KCP_SCAN_SCORE_OVERLAP}" STREQUAL "1") AND
-       "$ENV{FLA_KCP_SCAN_EARLY_WU}" STREQUAL "1")
-        list(APPEND _kcp_stage_options -DKCP_SHMEM_SCAN_EARLY_WU)
-    endif()
-endif()
+set_property(SOURCE
+    "${CMAKE_CURRENT_LIST_DIR}/op_api/aclnn_flash_kda_cp_fwd.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/op_tiling/flash_kda_cp_fwd_tiling.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS KCP_SHMEM_REUSE_ZERO_TAIL)
 add_ops_compile_options(OP_NAME FlashKdaCpFwd OPTIONS
     "-I${_shmem}/include" "-I${_shmem}/src" "-I${_shmem}/src/device"
     ${_kcp_stage_options}

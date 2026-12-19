@@ -1153,33 +1153,46 @@ __aicore__ inline void CheckAnchorsVf(__ubuf__ float* tmp, __ubuf__ float* gamma
 			__ubuf__ float* cursor = diagonal;
 			RegTensor<float> peak;
 			Duplicate(peak, 0.f);
-			for (uint16_t i = 0; i < chunk_size; ++i) {
-				RegTensor<T> packed;
-				RegTensor<float> ke, ko;
-				DataCopy(packed, k + i * key_dim);
-				Cast<float, T, bf2fZero>(ke, packed, all);
-				Cast<float, T, bf2fOne>(ko, packed, all);
-				Abs(x, ke, all);
-				Abs(y, ko, all);
-				Max(peak, peak, x, all);
-				Max(peak, peak, y, all);
-				DataCopy(packed, q + i * key_dim);
-				Cast<float, T, bf2fZero>(x, packed, all);
-				Cast<float, T, bf2fOne>(y, packed, all);
-				Muls(x, x, scale, all);
-				Muls(y, y, scale, all);
+			// Wave 58 Opt #4 v2: 2-row ILP unroll with interleaved loads/casts (zero extra V_S stall).
+			RegTensor<float> peak1;
+			Duplicate(peak1, 0.f);
+			for (uint16_t i = 0; i < chunk_size; i += 2) {
+				RegTensor<T> pk0, pk1, pq0, pq1;
+				RegTensor<float> ke0, ko0, ke1, ko1, qe0, qo0, qe1, qo1;
+				DataCopy(pk0, k + i * key_dim);
+				DataCopy(pk1, k + (i + 1) * key_dim);
+				DataCopy(pq0, q + i * key_dim);
+				DataCopy(pq1, q + (i + 1) * key_dim);
+				Cast<float, T, bf2fZero>(ke0, pk0, all);
+				Cast<float, T, bf2fOne>(ko0, pk0, all);
+				Cast<float, T, bf2fZero>(ke1, pk1, all);
+				Cast<float, T, bf2fOne>(ko1, pk1, all);
+				Cast<float, T, bf2fZero>(qe0, pq0, all);
+				Cast<float, T, bf2fOne>(qo0, pq0, all);
+				Cast<float, T, bf2fZero>(qe1, pq1, all);
+				Cast<float, T, bf2fOne>(qo1, pq1, all);
+				Abs(x, ke0, all); Abs(y, ko0, all);
+				Max(peak, peak, x, all); Max(peak, peak, y, all);
+				Abs(x, ke1, all); Abs(y, ko1, all);
+				Max(peak1, peak1, x, all); Max(peak1, peak1, y, all);
+				Muls(qe0, qe0, scale, all); Muls(qo0, qo0, scale, all);
+				Muls(qe1, qe1, scale, all); Muls(qo1, qo1, scale, all);
 				if constexpr (ComputeQ) {
-					// Raw BF16 inputs are exact here, before either anchor is packed.
-					Mul(ke, ke, x, all);
-					AscendC::Reg::MulAddDst(ke, ko, y, all);
-					ReduceSum(ke, ke, all);
-					DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(cursor, ke, store, 1);
+					Mul(ke0, ke0, qe0, all);
+					AscendC::Reg::MulAddDst(ke0, ko0, qo0, all);
+					Mul(ke1, ke1, qe1, all);
+					AscendC::Reg::MulAddDst(ke1, ko1, qo1, all);
+					ReduceSum(ke0, ke0, all);
+					ReduceSum(ke1, ke1, all);
+					DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(cursor, ke0, store, 1);
+					DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(cursor, ke1, store, 1);
 				}
-				Abs(x, x, all);
-				Abs(y, y, all);
-				Max(peak, peak, x, all);
-				Max(peak, peak, y, all);
+				Abs(x, qe0, all); Abs(y, qo0, all);
+				Max(peak, peak, x, all); Max(peak, peak, y, all);
+				Abs(x, qe1, all); Abs(y, qo1, all);
+				Max(peak1, peak1, x, all); Max(peak1, peak1, y, all);
 			}
+			Max(peak, peak, peak1, all);
 			if constexpr (ComputeQ) {
 				vstas(store, cursor, 0, POST_UPDATE);
 			}

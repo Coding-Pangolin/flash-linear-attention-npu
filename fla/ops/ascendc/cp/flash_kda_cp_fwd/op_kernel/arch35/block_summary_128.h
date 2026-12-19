@@ -428,17 +428,16 @@ __aicore__ __attribute__((noinline)) void Run(
             SetFlag<HardEvent::M_MTE1>(3);
             SetFlag<HardEvent::M_FIX>(3);
 
-            // KA' is the last bank read. Neither Z tile depends on the bank after this load.
-            const auto ka = L0a<bfloat16_t>(kKAL0a);
-            LoadData(ka, L1b<bfloat16_t>(base + kOffKA), LoadData2DParamsV2{0, 0, 4, 8, 4, 8, true, 0});
-            SetFlag<HardEvent::MTE1_MTE2>(b);
-
             WaitFlag<HardEvent::M_FIX>(3);
             Fixpipe<float, float, kFixRowMajorUb>(Ub<float>(kWsBUb), wsBL0c, fix64);
             SetFlag<HardEvent::FIX_M>(3);
             SendLanes<kWsBReady>();
 
             WaitLanes<kZAReady>();
+            // Wave 58 Opt #2: KA' is the last bank read; MTE3 FIFO guarantees kOffKA before kZAReady.
+            const auto ka = L0a<bfloat16_t>(kKAL0a);
+            LoadData(ka, L1b<bfloat16_t>(base + kOffKA), LoadData2DParamsV2{0, 0, 4, 8, 4, 8, true, 0});
+            SetFlag<HardEvent::MTE1_MTE2>(b);
             WaitFlag<HardEvent::M_MTE1>(3); // WS_B is the last reader of S.
             // Each Z occupies its original L0B half as two compact 64 x 128 panels.
             // Accumulate KA then KB in FP32 for each panel. Release each bank after its last read.
@@ -452,6 +451,11 @@ __aicore__ __attribute__((noinline)) void Run(
             WaitFlag<HardEvent::FIX_M>(4);
             Mmad(dsL0c, ka, b0, mmHalfInit);
             LoadData(za1, zAL1[kPairRows * kDim], LoadData2DParamsV2{0, 0, 4, 8, 4, 8, true, 0});
+            // Wave 58 Opt #1: hoist dS_1_init ahead of WaitLanes<kZBReady>() (no Z_B dependency).
+            SetFlag<HardEvent::MTE1_M>(0);
+            WaitFlag<HardEvent::MTE1_M>(0);
+            Mmad(ds1, ka, za1, mmHalfInit);
+            SetFlag<HardEvent::M_MTE1>(1);
             WaitLanes<kZBReady>();
             LoadData(zb, zBL1, LoadData2DParamsV2{0, 0, 4, 8, 4, 8, true, 0});
             SetFlag<HardEvent::MTE1_M>(1);
@@ -460,8 +464,6 @@ __aicore__ __attribute__((noinline)) void Run(
             SetFlag<HardEvent::M_FIX>(4);
             LoadData(zb1, zBL1[kPairRows * kDim], LoadData2DParamsV2{0, 0, 4, 8, 4, 8, true, 0});
             SetFlag<HardEvent::MTE1_M>(1);
-            Mmad(ds1, ka, za1, mmHalfInit);
-            SetFlag<HardEvent::M_MTE1>(1);
             WaitFlag<HardEvent::M_FIX>(4);
             Fixpipe<float, float, kFixNzUb>(Ub<float>(kDsUb), dsL0c, fixHalf);
             // ZAReady proves both lanes consumed WsAReady. Next SReady retires this use.
@@ -684,27 +686,22 @@ __aicore__ inline void PrepareScaleTiles(uint32_t dUbOff, uint32_t lane)
     PipeBarrier<PIPE_V>();
 }
 
-__aicore__ inline void MergeLevel2(uint32_t bank, uint32_t qBase, uint32_t pOff, uint32_t lane)
+// Wave 58 Opt #2 Stage 2a: compute d128 + dTiles + W_B' and publish to L1 immediately.
+__aicore__ inline void MergeLevel2WB(uint32_t bank, uint32_t qBase, uint32_t pOff, uint32_t lane)
 {
     constexpr uint16_t stripe = 16;
 
     auto wB = TileUb<bfloat16_t>(qBase + kQOffWB, kRows * kDim);
-    auto uB = TileUb<bfloat16_t>(qBase + kQOffUB, kRows * kDim);
     auto pB = TileUb<float>(pOff, kRows * kWidth);
     auto wPack = TileUb<bfloat16_t>(kWPackUb, (kRows + 1U) * kDim);
-    auto k0 = TileUb<bfloat16_t>(qBase + kQOffK0, kRows * kLaneRows);
-    auto k1 = TileUb<bfloat16_t>(qBase + kQOffK1, kRows * kLaneRows);
     auto dA = TileUb<float>(qBase + kQOffDA, kDim);
     auto dB = TileUb<float>(qBase + kQOffDB, kDim);
     auto d128 = TileUb<float>(kD128Ub, kDim);
     auto dTiles = TileUb<float>(kDTileUb, 4 * 128);
 
     auto* wBUb = reinterpret_cast<__ubuf__ bfloat16_t*>(wB.GetPhyAddr());
-    auto* uBUb = reinterpret_cast<__ubuf__ bfloat16_t*>(uB.GetPhyAddr());
     auto* pBUb = reinterpret_cast<__ubuf__ float*>(pB.GetPhyAddr());
     auto* wPackUb = reinterpret_cast<__ubuf__ bfloat16_t*>(wPack.GetPhyAddr());
-    auto* k0Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(k0.GetPhyAddr());
-    auto* k1Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(k1.GetPhyAddr());
     auto* dAUb = reinterpret_cast<__ubuf__ float*>(dA.GetPhyAddr());
     auto* dBUb = reinterpret_cast<__ubuf__ float*>(dB.GetPhyAddr());
     auto* d128Ub = reinterpret_cast<__ubuf__ float*>(d128.GetPhyAddr());
@@ -730,8 +727,8 @@ __aicore__ inline void MergeLevel2(uint32_t bank, uint32_t qBase, uint32_t pOff,
         DataCopy<float, LoadDist::DIST_DINTLV_B32>(dAEven, dAOdd, dAUb);
 
         for (uint16_t row = 0; row < static_cast<uint16_t>(kRows); ++row) {
-            RegTensor<bfloat16_t> wVec, uVec, lo, hi;
-            RegTensor<float> wEven, wOdd, uEven, uOdd, pEven, pOdd;
+            RegTensor<bfloat16_t> wVec, lo, hi;
+            RegTensor<float> wEven, wOdd, pEven, pOdd;
 
             DataCopy(wVec, wBUb + row * kDim);
             Cast<float, bfloat16_t, bf2fZero>(wEven, wVec, bf16);
@@ -748,6 +745,45 @@ __aicore__ inline void MergeLevel2(uint32_t bank, uint32_t qBase, uint32_t pOff,
                reinterpret_cast<RegTensor<uint16_t>&>(hi), bf16);
             DataCopy<bfloat16_t, MicroAPI::DataCopyMode::DATA_BLOCK_COPY>(
                 wPackUb + row * stripe, lo, kRows + 1, bf16);
+        }
+    }
+
+    SetFlag<HardEvent::V_MTE3>(0);
+    WaitFlag<HardEvent::V_MTE3>(0);
+
+    const uint32_t base = kBankBaseL1 + bank * kBankStrideL1;
+    // Single contiguous 32-row MTE3 burst per lane (2x longer burst, half descriptor count!).
+    const DataCopyParams pack32{kDim / stripe, static_cast<uint16_t>(kRows), 1, static_cast<uint16_t>(kPairRows - kRows)};
+    auto wbL1 = L1b(base + kOffWB).ReinterpretCast<bfloat16_t>();
+    DataCopy(wbL1[(lane * kRows) * stripe], wPack, pack32);
+}
+
+// Wave 58 Opt #2 Stage 2b: compute U_B' and scale/publish K_A' overlapped with Cube WS_B.
+// K_A' write to L1 is transitively ordered before SendCube<kZAReady>() by MTE3 FIFO.
+// Must run BEFORE PrefetchQuadUb(q+1) because it reads pOff (in bank nb).
+__aicore__ inline void MergeLevel2UBAndKA(uint32_t bank, uint32_t qBase, uint32_t pOff, uint32_t lane)
+{
+    constexpr uint16_t stripe = 16;
+
+    auto uB = TileUb<bfloat16_t>(qBase + kQOffUB, kRows * kDim);
+    auto pB = TileUb<float>(pOff, kRows * kWidth);
+    auto k0 = TileUb<bfloat16_t>(qBase + kQOffK0, kRows * kLaneRows);
+    auto k1 = TileUb<bfloat16_t>(qBase + kQOffK1, kRows * kLaneRows);
+    auto dTiles = TileUb<float>(kDTileUb, 4 * 128);
+
+    auto* uBUb = reinterpret_cast<__ubuf__ bfloat16_t*>(uB.GetPhyAddr());
+    auto* pBUb = reinterpret_cast<__ubuf__ float*>(pB.GetPhyAddr());
+    auto* k0Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(k0.GetPhyAddr());
+    auto* k1Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(k1.GetPhyAddr());
+    auto* dTileUb = reinterpret_cast<__ubuf__ float*>(dTiles.GetPhyAddr());
+
+    __VEC_SCOPE__ {
+        MaskReg fp32 = CreateMask<float, MaskPattern::ALL>();
+        MaskReg bf16 = CreateMask<bfloat16_t, MaskPattern::ALL>();
+
+        for (uint16_t row = 0; row < static_cast<uint16_t>(kRows); ++row) {
+            RegTensor<bfloat16_t> uVec, lo, hi;
+            RegTensor<float> uEven, uOdd, pEven, pOdd;
 
             DataCopy(uVec, uBUb + row * kDim);
             Cast<float, bfloat16_t, bf2fZero>(uEven, uVec, bf16);
@@ -805,11 +841,6 @@ __aicore__ inline void MergeLevel2(uint32_t bank, uint32_t qBase, uint32_t pOff,
     WaitFlag<HardEvent::V_MTE3>(0);
 
     const uint32_t base = kBankBaseL1 + bank * kBankStrideL1;
-    // Single contiguous 32-row MTE3 burst per lane (2x longer burst, half descriptor count!).
-    const DataCopyParams pack32{kDim / stripe, static_cast<uint16_t>(kRows), 1, static_cast<uint16_t>(kPairRows - kRows)};
-    auto wbL1 = L1b(base + kOffWB).ReinterpretCast<bfloat16_t>();
-    DataCopy(wbL1[(lane * kRows) * stripe], wPack, pack32);
-
     auto kaL1 = L1b(base + kOffKA).ReinterpretCast<bfloat16_t>();
     DataCopy(kaL1[lane * 4 * kPairRows * stripe], k0, DataCopyParams{4, kRows, 0, kRows});
     DataCopy(kaL1[(lane * 4 * kPairRows + kRows) * stripe], k1, DataCopyParams{4, kRows, 0, kRows});
@@ -1086,10 +1117,12 @@ __aicore__ __attribute__((noinline)) void Run(
             // Wave 39-A Bubble A: MergeLevel2 reads early-drained P_B from alternate bank nb BEFORE prefetching q+1 into nb.
             WaitCube<kMergeReady>();
             WaitFlag<HardEvent::MTE3_V>(2);
-            MergeLevel2(b, qBase, pOff, lane);
+            MergeLevel2WB(b, qBase, pOff, lane);
             SetFlag<HardEvent::MTE3_V>(2);
-            SetFlag<HardEvent::MTE3_MTE2>(b);
             SendCube<kBlockReady>();
+
+            MergeLevel2UBAndKA(b, qBase, pOff, lane);
+            SetFlag<HardEvent::MTE3_MTE2>(b);
 
             if (q + 1 < quads) {
                 SetFlag<HardEvent::V_MTE2>(2);

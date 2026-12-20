@@ -2,6 +2,8 @@
 """Host encoders for the SHMEM KCP session and continuous CP batch descriptors."""
 
 from bisect import bisect_left, bisect_right
+from collections import OrderedDict, deque
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from operator import index
 import sys
@@ -11,6 +13,10 @@ KCP_EXCHANGE_NONE = 0
 KCP_EXCHANGE_ALL_GATHER = 1
 MAX_I32 = (1 << 31) - 1
 MAX_I64 = (1 << 63) - 1
+_LOCAL_CU_CACHE_MAX = 64
+_PINNED_RING_SLOTS = 16
+_PINNED_SLOT_CAP = 64
+_MAX_PENDING_PINNED = 64
 
 
 @dataclass(frozen=True, **({"slots": True} if sys.version_info >= (3, 10) else {}))
@@ -111,11 +117,15 @@ def build_contiguous_metadata(cu_seqlens, *, rank, world_size, partition_layout=
 
 @dataclass(frozen=True)
 class FlashKdaCpContext:
-    """Packed boundaries and dependencies for one CP batch."""
+    """Packed boundaries and dependencies for one CP batch.
+
+    ``local_cu_seqlens`` is a read-only device tensor that may be shared across
+    batches via the per-session bounds cache; callers must never mutate it in place.
+    """
 
     session: "FlashKdaCpSession"
     metadata: object
-    local_cu_seqlens: object
+    local_cu_seqlens: object  # Read-only cached device tensor; do not mutate in place.
     pre_num_ranks_by_part: object
     post_num_ranks_by_part: object
     partition_layout: int = 0
@@ -206,6 +216,116 @@ def _select_batch_exchange_mode(session, state, metadata):
 
 
 
+def _fill_int32_host(buf, values, torch_mod):
+    try:
+        buf.numpy()[:] = values
+        return
+    except (AttributeError, ImportError, RuntimeError, TypeError):
+        pass
+    buf.copy_(torch_mod.tensor(values, dtype=torch_mod.int32))
+
+
+class _BoundsH2DPool:
+    """Per-session bounded cache + event-guarded pinned async H2D staging pool."""
+
+    __slots__ = ("_cache", "_slab", "_events", "_cursor", "_pending")
+
+    def __init__(self):
+        self._cache = OrderedDict()
+        self._slab = None
+        self._events = [None] * _PINNED_RING_SLOTS
+        self._cursor = 0
+        self._pending = deque()
+
+    def clear(self):
+        self._cache.clear()
+        self._pending.clear()
+        self._events = [None] * _PINNED_RING_SLOTS
+        self._slab = None
+        self._cursor = 0
+
+    def _drain_pending(self):
+        while self._pending and self._pending[0][0].query():
+            self._pending.popleft()
+
+    def lookup(self, cu_seqlens, device, torch_mod):
+        cached = self._cache.get(cu_seqlens)
+        if cached is None:
+            return None
+        target = torch_mod.device(device)
+        if getattr(cached, "device", None) != target:
+            self._cache.pop(cu_seqlens, None)
+            return None
+        self._cache.move_to_end(cu_seqlens)
+        return cached
+
+    def transfer(self, cu_seqlens, device, stream, torch_mod):
+        cached = self.lookup(cu_seqlens, device, torch_mod)
+        if cached is not None:
+            return cached, False
+        dev_type = getattr(device, "type", str(device).split(":", 1)[0])
+        npu_mod = getattr(torch_mod, "npu", None)
+        event_cls = getattr(npu_mod, "Event", None)
+        infer_mode = getattr(torch_mod, "inference_mode", None)
+        ctx_mgr = infer_mode(False) if callable(infer_mode) else nullcontext()
+
+        with ctx_mgr:
+            if dev_type == "cpu" or event_cls is None:
+                return torch_mod.tensor(cu_seqlens, dtype=torch_mod.int32, device=device), True
+
+            self._drain_pending()
+            n = len(cu_seqlens)
+            if n <= _PINNED_SLOT_CAP:
+                if self._slab is None:
+                    self._slab = torch_mod.empty(
+                        (_PINNED_RING_SLOTS, _PINNED_SLOT_CAP), dtype=torch_mod.int32, pin_memory=True,
+                    )
+                for offset in range(_PINNED_RING_SLOTS):
+                    idx = (self._cursor + offset) % _PINNED_RING_SLOTS
+                    ev = self._events[idx]
+                    if ev is None or ev.query():
+                        host_view = self._slab[idx, :n]
+                        _fill_int32_host(host_view, cu_seqlens, torch_mod)
+                        local = torch_mod.empty(n, dtype=torch_mod.int32, device=device)
+                        local.copy_(host_view, non_blocking=True)
+                        if ev is None:
+                            ev = event_cls()
+                            ev.record(stream)
+                            self._events[idx] = ev
+                        else:
+                            ev.record(stream)
+                        self._cursor = (idx + 1) % _PINNED_RING_SLOTS
+                        return local, True
+
+            # Oversized bounds (n > _PINNED_SLOT_CAP) or all ring slots still in-flight:
+            # keep the pinned source tensor alive in _pending until its stream Event completes.
+            pinned = torch_mod.tensor(cu_seqlens, dtype=torch_mod.int32, pin_memory=True)
+            local = torch_mod.empty(n, dtype=torch_mod.int32, device=device)
+            local.copy_(pinned, non_blocking=True)
+            ev = event_cls()
+            ev.record(stream)
+            self._pending.append((ev, pinned))
+            while len(self._pending) > _MAX_PENDING_PINNED:
+                old_ev, old_pinned = self._pending.popleft()
+                old_ev.synchronize()
+                del old_pinned
+            return local, True
+
+    def commit(self, cu_seqlens, tensor):
+        self._cache[cu_seqlens] = tensor
+        self._cache.move_to_end(cu_seqlens)
+        while len(self._cache) > _LOCAL_CU_CACHE_MAX:
+            self._cache.popitem(last=False)
+
+
+def _get_bounds_pool(session):
+    pool = getattr(session, "_bounds_h2d", None)
+    if pool is None:
+        pool = _BoundsH2DPool()
+        session._bounds_h2d = pool
+    return pool
+
+
 def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None, tokens_per_rank=None):
     """Bind this batch without rebuilding the communication window."""
     import torch
@@ -214,8 +334,13 @@ def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None
 
     state = session._shmem
     if state.handle is None:
+        pool = getattr(session, "_bounds_h2d", None)
+        if pool is not None:
+            pool.clear()
         raise RuntimeError("FlashKdaCpSession is closed")
     metadata = local = pre = post = error = None
+    pool = None
+    local_is_new = False
     try:
         _require_eager(torch.npu)
         if cu_seqlens is None:
@@ -232,7 +357,8 @@ def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None
         )
         if torch.npu.current_stream(state.device) != state.stream:
             raise ValueError("KCP batch metadata must be created on the context's stream")
-        local = torch.tensor(metadata.cu_seqlens, dtype=torch.int32, device=state.device)
+        pool = _get_bounds_pool(session)
+        local, local_is_new = pool.transfer(metadata.cu_seqlens, state.device, state.stream, torch)
         pre = torch.tensor((metadata.pre_num_ranks,), dtype=torch.int64, device="cpu")
         post = torch.tensor((metadata.post_num_ranks,), dtype=torch.int64, device="cpu")
     except (TypeError, ValueError, RuntimeError, OverflowError) as exc:
@@ -243,6 +369,8 @@ def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None
         from .session import _agree
 
         _agree(state.group, metadata.global_cu_seqlens if metadata is not None else None, error)
+    if local_is_new and pool is not None and metadata is not None and local is not None:
+        pool.commit(metadata.cu_seqlens, local)
     session._batch_id += 1
     batch_exchange_mode = _select_batch_exchange_mode(session, state, metadata)
     return FlashKdaCpContext(

@@ -1179,6 +1179,9 @@ class FlashKdaCpSession:
 
     def close(self):
         self._shmem.close()
+        bounds_h2d = getattr(self, "_bounds_h2d", None)
+        if bounds_h2d is not None:
+            bounds_h2d.clear()
 
 
 def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,

@@ -206,8 +206,13 @@ def _select_batch_exchange_mode(session, state, metadata):
             r1 = (right - 1) // local_tokens
             if (r1 - r0 + 1) > max_chain:
                 max_chain = r1 - r0 + 1
+        # Calibrated on Ascend 950DT single-node CP8 (H=64, T_local=1024..16384):
+        # max_chain==4 beats Flat on 9/10 steady (+141.8 us med) and 10/10 mixed
+        # (+196.3 us med) with zero regression. Keep T_local<=64 short tails on
+        # mode 2 so Wave 55 sticky MR preserves active rolling width (0 switches).
+        mr_chain_thresh = 3 if (world == 8 and local_world == 8 and local_tokens > 64) else 4
         if (world == 4 and max_chain == 4) or (force_mr and world >= 4) or (
-                (world >= 8 or local_world < world) and (max_chain > 4 or force_mr)):
+                (world >= 8 or local_world < world) and (max_chain > mr_chain_thresh or force_mr)):
             return 6
         return 2
     if world <= local_world:

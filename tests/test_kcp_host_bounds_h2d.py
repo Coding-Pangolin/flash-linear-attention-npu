@@ -264,5 +264,35 @@ class BoundsH2DPoolTest(unittest.TestCase):
         self.assertEqual(len(session_local._bounds_h2d._pending), 0)
 
 
+
+class Cp8MaxChainThresholdTest(unittest.TestCase):
+    def _mode(self, cuts, *, world=8, local_world=8, force_mr=False):
+        state = SimpleNamespace(handle=1, device="cpu", stream=object(), group=object(),
+                                exchange_mode=6, strict_agree=False)
+        session = shmem.FlashKdaCpSession(
+            state, 0, world, 64, local_world_size=local_world, mr_tree=True, mr_force=force_mr,
+        )
+        meta = metadata.build_contiguous_metadata(cuts, rank=0, world_size=world)
+        return metadata._select_batch_exchange_mode(session, state, meta)
+
+    def test_single_node_cp8_tightens_max_chain_4_to_mr_above_sticky_tail(self):
+        # T_local=1024 (>64): max_chain=2,3 stay Flat (2); max_chain=4,5,8 use MR (6).
+        L = 1024
+        self.assertEqual(self._mode([0, 2 * L, 4 * L, 6 * L, 8 * L]), 2)
+        self.assertEqual(self._mode([0, 3 * L, 6 * L, 8 * L]), 2)
+        self.assertEqual(self._mode([0, 4 * L, 8 * L]), 6)
+        self.assertEqual(self._mode([0, 5 * L, 8 * L]), 6)
+        self.assertEqual(self._mode([0, 8 * L]), 6)
+
+        # Boundary at T_local=64 vs T_local=65 for max_chain=4:
+        # T_local<=64 stays mode 2 (Wave 55 sticky MR preserves rolling width); T_local>=65 uses mode 6.
+        self.assertEqual(self._mode([0, 4 * 64, 8 * 64]), 2)
+        self.assertEqual(self._mode([0, 4 * 65, 8 * 65]), 6)
+
+        # Multi-node 2x4 (local_world=4, world=8) keeps original max_chain>4 threshold.
+        self.assertEqual(self._mode([0, 4 * L, 8 * L], world=8, local_world=4), 5)
+        self.assertEqual(self._mode([0, L, 5 * L, 8 * L], world=8, local_world=4), 2)
+        self.assertEqual(self._mode([0, 5 * L, 8 * L], world=8, local_world=4), 6)
+
 if __name__ == "__main__":
     unittest.main()

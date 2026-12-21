@@ -878,8 +878,10 @@ class _ShmemState:
             launch = getattr(packet, "default", packet)
             self.launch = launch
         if actual_heads is None:  # Direct forward, without the model-facing validator.
+            if layout not in (0, 1, 2, 3):
+                raise ValueError("Q/V rank does not match the input layout")
             expected_ndim = 4 if layout < 2 else 3
-            if layout not in (0, 1, 2, 3) or len(q.shape) != expected_ndim or len(v.shape) != expected_ndim:
+            if len(q.shape) != expected_ndim or len(v.shape) != expected_ndim:
                 raise ValueError("Q/V rank does not match the input layout")
             if (layout < 2 and (q.shape[0] != 1 or v.shape[0] != 1)) or q.shape[-1] != 128 or v.shape[-1] != 128:
                 raise ValueError("Q/V require B=1 and K=V=128")

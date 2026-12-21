@@ -483,9 +483,9 @@ def _forward_input_signature(q, k, v, g, beta, a_log, bias, scale, final, *,
         errors.append("beta must be BNS matching v")
     heads = v.shape[1] if v.ndim == 4 else 0
     if a_log is not None and tuple(a_log.shape) != (heads,):
-        errors.append("A_log must be [H]")
+        errors.append("A_log must be [HV]")
     if bias is not None and tuple(bias.shape) not in ((heads, 128), (heads * 128,)):
-        errors.append("dt_bias must be [H,128] or [H*128]")
+        errors.append("dt_bias must be [HV,128] or [HV*128]")
     for name, tensor in zip(("q", "k", "v", "g", "beta", "A_log"),
                             (q, k, v, g, beta, a_log)):
         if tensor is None:

@@ -87,7 +87,7 @@ class KcpContractTests(unittest.TestCase):
               patch.object(dist, "broadcast_object_list") as broadcast):
             state = shmem.open_shmem_session(
                 device, 1, group, ("host:1", "host:3"), heads=32, transport=1,
-                rank_to_pe=(1, 0), exchange_mode=1,
+                rank_to_pe=(1, 0), exchange_mode=2,
             )
             global_rank.assert_called_once_with(group, 1)
             broadcast.assert_called_once_with([uid], src=6, group=group)
@@ -95,7 +95,7 @@ class KcpContractTests(unittest.TestCase):
             batch = SimpleNamespace(
                 local_cu_seqlens=SimpleNamespace(record_stream=lambda _: None),
                 pre_num_ranks_by_part=(1,), post_num_ranks_by_part=(0,),
-                partition_layout=0, front_num_seqs=0, exchange_mode=1,
+                partition_layout=0, front_num_seqs=0, exchange_mode=2,
                 session=shmem.FlashKdaCpSession(state, 1, 2, 32), _protocol_cache={},
                 metadata=metadata.build_contiguous_metadata([0, 192], rank=1, world_size=2),
             )
@@ -147,8 +147,8 @@ class KcpContractTests(unittest.TestCase):
             diagnose.assert_not_called()
             self.assertEqual(collect.call_args.args[1].tolist()[:4], [0, 0, 0, 17])
             mismatch = True
-            flash._agree_forward(group, (0.5, False, 17, -2.5), None, batch_id=4, exchange_mode=1, save_policy=1)
-            diagnose.assert_called_once_with(group, (4, 1, 1, None, (0.5, False, 17, -2.5)), None)
+            flash._agree_forward(group, (0.5, False, 17, -2.5), None, batch_id=4, exchange_mode=2, save_policy=1)
+            diagnose.assert_called_once_with(group, (4, 2, 1, None, (0.5, False, 17, -2.5)), None)
             diagnose.reset_mock()
             mismatch = False
             flash._agree_forward(group, None, "")
@@ -244,7 +244,7 @@ class KcpContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "rank 0: cu_seqlens_cpu must match CPU cu_seqlens"):
                 metadata.build_flash_kda_cp_context(primary, session=session, cu_seqlens_cpu=[0, 12, 32])
             self.assertEqual(session._batch_id, 0)
-            state.exchange_mode = 1
+            state.exchange_mode = 2
             batch = metadata.build_flash_kda_cp_context(primary, session=session, cu_seqlens_cpu=[0, 8, 32])
             self.assertEqual((batch.batch_id, batch.cu_seqlens), (1, (0, 8, 16)))
             self.assertEqual(gather.call_count, 2)
@@ -266,9 +266,9 @@ class KcpContractTests(unittest.TestCase):
         post = torch.tensor([1], dtype=torch.int64)
         output = object()
         state = SimpleNamespace(handle=1, device=torch.device("cpu"), stream=stream, group=object(),
-                                exchange_mode=1, supports_training_caches=True, strict_agree=True, _poisoned=False,
+                                exchange_mode=2, supports_training_caches=True, strict_agree=True, _poisoned=False,
                                 _on_creation_stream=lambda: True, _submit_lock=nullcontext(),
-                                _batch_protocol=lambda *_: (1, 0, (1,), (1,)))
+                                _batch_protocol=lambda *_: (2, 0, (1,), (1,)))
 
         def launch(q, k, v, gate, beta, alpha, bias, save_final, batch, heads,
                    scale, lower_bound, layout, save_training, disable_recompute, state_v_first,
@@ -303,7 +303,7 @@ class KcpContractTests(unittest.TestCase):
         session = shmem.FlashKdaCpSession(state, 0, 2, 8)
         context = metadata.FlashKdaCpContext(
             session, SimpleNamespace(num_tokens=5), local_cu_seqlens=offsets, pre_num_ranks_by_part=pre,
-            post_num_ranks_by_part=post, exchange_mode=1, batch_id=4,
+            post_num_ranks_by_part=post, exchange_mode=2, batch_id=4,
         )
         features = torch.zeros(1, 5, 3, 128)
         beta = torch.zeros(1, 5, 3)
@@ -323,7 +323,7 @@ class KcpContractTests(unittest.TestCase):
         self.assertFalse(forward.call_args.args[19])
         self.assertFalse(forward.call_args.args[20])
         agree.assert_called_once_with(state.group, (0.071, False, 3, 0.0, 1 << 9), None,
-                                     batch_id=4, exchange_mode=1, save_policy=0, protocol_id=(1,))
+                                     batch_id=4, exchange_mode=2, save_policy=0, protocol_id=(1,))
         raw = dict(use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True,
                    use_gate_in_kernel=True, safe_gate=True)
         features.requires_grad_()

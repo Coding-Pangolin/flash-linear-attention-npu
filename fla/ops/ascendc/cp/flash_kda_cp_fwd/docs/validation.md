@@ -249,8 +249,7 @@ A5/A2/A3 安装后的 ACLNN ABI 校验通过。A2/A3 仅做构建和接口校验
 
 ## 前向接口与默认裁载荷合并版
 
-下面的结果来自源码提交 `ba55cc0` 重新构建的单算子 wheel。正式默认模式
-为 `all_gather_pruned_em`。原 AllGather 和 PTP 路径可按 session 显式选择。
+下面的结果来自源码提交 `ba55cc0` 重新构建的单算子历史归档 wheel（ABI v6 起已移除历史 Source-Indexed 模式，统一为 Log-Slot 家族）。
 
 | 验证项 | 结果 |
 | --- | --- |

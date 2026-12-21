@@ -127,10 +127,9 @@ gate 按有界、直接输入、Softplus 顺序编码为 0、1、2。FUSED 为 M
 | 20 | `FLAT_RECOMPUTE_FLEX` |
 | 21 | `FLAT_TRAIN_SAVED_FLEX` |
 | 22 | `COMM_FALLBACK` |
-| 23 | `GENERIC` |
 
 Session 以协商后的核数、L2、缓存预算、全局边界决定协议。Log 窗口 exchangeMode 的
-低 37 位保留，37–40 为协议，41–46 为 workers，47 为 relay，48 为 half-wave，49 起为版本 1。
+低 37 位保留，37–40 为协议，41–46 为 bias-1 workers（`workers - 1`，覆盖 1..64 核），47 为 relay，48 为 half-wave，49 起为版本 1。
 协议顺序为 Basic、Fast、Stream、Hier、HierWave、MR Normal、MR Range、MR 2Wave（1–8）。
 A-Lite 因果安全 MR 切换免切窗（0 us），其余跨协议或 Stage B 扩张切换通过 `WirePlan` bit 7 -> `wavePlan` bit 17 触发设备侧 `noinline` B2 内联切窗（零 Host 同步、零 Gloo）。MR 保存态始终走 Range。
 版本不匹配应整组停止提交并重建 Session，轮换完整 wheel 与 OPP。
@@ -139,7 +138,7 @@ A-Lite 因果安全 MR 切换免切窗（0 us），其余跨协议或 Stage B �
 
 1. **低头数扩核（`H < W SubWave`）**：当 `heads < availCores` 且非全缓存模式时，每头分配 `pSub = min(availCores / H, chunks / 4)` 个计算组，令 `blocks = workers = min(workerLimit, pSub * H)`、`controlWorker = workers - 1`，确保所有启动核全部参与 `SyncAll`，无孤儿核死锁。
 2. **滚动缓存头数（`prepareCacheHeads`）**：单头缓存 `bytesPerHead = chunks * 35328 + (chunks / 2) * 2048` 字节；总需求超预算时在单机流式模式依次降级为 `min(H, 2W)`（双波 Ping-Pong）或 `min(H, W)`（单波滚动），通过 `head % cacheHeads` 复用槽位。
-3. **流式与倍增** 在 CP2–4 的连续跨度与缓存资格满足时比较两种代价。传统分层及 HierWave 与显式 MR 2Wave 归入 22。Basic Scan、Gather 与跨卡 Direct 使用 23。
+3. **流式与倍增** 在 CP2–4 的连续跨度与缓存资格满足时比较两种代价。传统分层及 HierWave 与显式 MR 2Wave 归入 22；其余常规全场景与本地零依赖路径均归入 Flat（16–21）。
 
 4. **Flat 保存分块状态**。Key 18 仅在全局单序列、整波（`H % W == 0`）且协商选中 Stream 时启用缓存。强制 FastScan、预算不足或不满足整波时保留原路径，FastScan 不启用 relay。发送端无外部初态时，Key 18 和 Key 21 的单段 Stream 首卡按波准备缓存，再发送紧凑 E。有外部初态的首卡仍由 WindowForward 读取初态。Key 18 的收发双方使用与保存态 MR 相同的无拆分 Chunk32 生产与消费顺序，每 32 个 token 保存一次入口 h，不能合并为 Block64。沿用原缓存上限、槽位及 ready/free 同步。
 

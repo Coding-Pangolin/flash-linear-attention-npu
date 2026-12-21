@@ -102,6 +102,9 @@ template<uint32_t Id> struct KeyTraits {
                                Id < 12 ? Id : staticMath ? 0 : 1) == Id);
 };
 
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 2201 || __NPU_ARCH__ == 3510)
+__aicore__
+#endif
 constexpr bool FitsTwoWave(uint32_t heads, uint32_t workers, uint32_t k, uint32_t slots, uint32_t signals)
 {
     if (!k || !workers || heads < 2U * workers || heads % 2 || heads / 2 < k || slots > 8) return false;

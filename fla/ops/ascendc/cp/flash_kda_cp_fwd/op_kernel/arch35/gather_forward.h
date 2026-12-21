@@ -958,7 +958,6 @@ __aicore__ inline void ApplyAffineToCompactState([[maybe_unused]] const GatherFo
 template<typename Policy, typename Save, typename Schedule>
 class ForwardComputeArch35 {
     static constexpr bool SavedMultiRoot = Schedule::multiRoot && (Save::writeTrainingH0 || Save::writeChunkState);
-    static constexpr bool AllowRecurrence = Schedule::generic;
     static constexpr bool AllowTraining = Save::writeTrainingH0;
     static constexpr bool AllowFullCache = Save::writeChunkState;
     static constexpr bool MergedRecompute = SavedMultiRoot && AllowTraining && !AllowFullCache;
@@ -984,12 +983,6 @@ public:
     __aicore__ inline void Summary(uint32_t sendSlot)
     {
         KCP_TRACE_COMPUTE(p_, kStageSum);
-        if constexpr (AllowRecurrence) {
-            if (p_.relativeScores) {
-                RunChunkRecurrence<kIsCube, false>(p_, workspace_, p_.segments - 1, nullptr, p_.Slot(sendSlot));
-                return;
-            }
-        }
         RunSummaryImpl<false, false>(sendSlot, p_.segments - 1);
     }
 
@@ -1109,13 +1102,6 @@ public:
             if (CanMergeRecompute(headBegin, headEnd)) {
                 KcpBlockSummary128::Run<kIsCube, false>(
                     p_, workspace_, p_.Slot(sendSlot), scratch, worker_, lane_, false, headBegin, headEnd, false);
-                return;
-            }
-        }
-        if constexpr (Schedule::generic) {
-            if (p_.caches.h != nullptr) {
-                KcpBlockSummary64::Run<kIsCube>(
-                    p_, workspace_, p_.Slot(sendSlot), scratch, worker_, lane_, headBegin, headEnd);
                 return;
             }
         }
@@ -1699,13 +1685,6 @@ public:
     __aicore__ inline void RunSegment(uint32_t segment, bool initial, bool firstPairReady = false)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
-        if constexpr (AllowRecurrence) {
-            if (p_.relativeScores) {
-                RunChunkRecurrence<kIsCube, true>(p_, workspace_, segment, initial ? p_.State(0) : nullptr,
-                                                 p_.saveFinal ? p_.finalState : nullptr);
-                return;
-            }
-        }
         if constexpr (AllowTraining) {
             if (p_.caches.h0 != nullptr) {
                 if (segment == 0U && p_.prepareCacheChunks != 0U && p_.segments == 1U &&
@@ -1968,6 +1947,8 @@ __aicore__ inline void RunFamily(const GatherForward& input, GM_ADDR workspace)
         static_assert(T::isCommFallback);
         RunCommFallback<T, cube>(p, work, worker, lane);
     }
+#else
+#error "KCP_SHMEM_REUSE_ZERO_TAIL required"
 #endif
 #if defined(KCP_STAGE_TRACE) && defined(__DAV_C310_VEC__)
     traceState.EndAndFlush(p.arena, p.window.latch, p.rank, p.workers,

@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace KcpShmem {
-enum class ScheduleFamily : uint32_t { MR, FLAT, COMM_FALLBACK, GENERIC };
+enum class ScheduleFamily : uint32_t { MR, FLAT, COMM_FALLBACK };
 enum class SavePolicy : uint32_t { INFER, INFER_H, RECOMPUTE, TRAIN_SAVED, RUNTIME, INVALID };
 enum class GateKind : uint32_t { BoundedSigmoid, DirectLog, Softplus };
 enum class MathDispatch : uint32_t { STATIC, FLEX };
@@ -41,7 +41,6 @@ constexpr uint32_t SelectKernelId(ScheduleFamily family, SavePolicy save, uint32
             if (save == SavePolicy::RECOMPUTE) return math == 0 ? 19 : 20;
             return 21;
         case ScheduleFamily::COMM_FALLBACK: return 22;
-        case ScheduleFamily::GENERIC: return 23;
     }
     return kInvalidKernelId;
 }
@@ -74,7 +73,6 @@ template<ScheduleFamily F> struct ScheduleTraits {
     static constexpr bool multiRoot = F == ScheduleFamily::MR;
     static constexpr bool flat = F == ScheduleFamily::FLAT;
     static constexpr bool hierarchical = F == ScheduleFamily::COMM_FALLBACK;
-    static constexpr bool generic = F == ScheduleFamily::GENERIC;
 };
 
 constexpr bool StaticMathId(uint32_t id)
@@ -85,10 +83,10 @@ template<uint32_t Id, bool = StaticMathId(Id)> struct MathForId { using type = F
 template<uint32_t Id> struct MathForId<Id, true> { using type = StaticMath<(Id < 12 ? Id : 0)>; };
 
 template<uint32_t Id> struct KeyTraits {
-    static_assert(Id < 24);
+    static_assert(Id < 23);
     static constexpr auto family = Id < 16 ? ScheduleFamily::MR : Id < 22 ? ScheduleFamily::FLAT :
-        Id == 22 ? ScheduleFamily::COMM_FALLBACK : ScheduleFamily::GENERIC;
-    static constexpr auto save = Id >= 22 ? SavePolicy::RUNTIME :
+        ScheduleFamily::COMM_FALLBACK;
+    static constexpr auto save = Id == 22 ? SavePolicy::RUNTIME :
         Id == 12 || Id == 18 ? SavePolicy::INFER_H :
         Id == 13 || Id == 14 || Id == 19 || Id == 20 ? SavePolicy::RECOMPUTE :
         Id == 15 || Id == 21 ? SavePolicy::TRAIN_SAVED : SavePolicy::INFER;
@@ -104,9 +102,9 @@ template<uint32_t Id> struct KeyTraits {
                                Id < 12 ? Id : staticMath ? 0 : 1) == Id);
 };
 
-constexpr bool FitsTwoWave(uint32_t heads, uint32_t k, uint32_t slots, uint32_t signals)
+constexpr bool FitsTwoWave(uint32_t heads, uint32_t workers, uint32_t k, uint32_t slots, uint32_t signals)
 {
-    if (!k || heads < 64 || heads % 2 || heads / 2 < k || slots > 8) return false;
+    if (!k || !workers || heads < 2U * workers || heads % 2 || heads / 2 < k || slots > 8) return false;
     const uint64_t stripe = (heads / 2 + k - 1) / k;
     return 4ULL * signals >= 2ULL * (k - 1 + slots) &&
         2ULL * (2 * k - 1 + slots) * stripe <= uint64_t{signals} * heads &&

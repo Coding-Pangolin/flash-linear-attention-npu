@@ -24,9 +24,8 @@ __aicore__ inline bool DecodeGather(GM_ADDR context, GM_ADDR meta, const FlashKd
     const auto address = static_cast<uint64_t>(ctx[2]);
     const auto capacity = ctx[4];
     const auto mode = ctx[0];
-    if (mode < kExchangeAllGather || mode > kExchangeHierarchicalScan ||
-        (td.exchangeMode != kExchangeNone && td.exchangeMode != mode &&
-         !(IsLogSlotExchangeMode(mode) && IsLogSlotExchangeMode(td.exchangeMode))) ||
+    if (!IsLogSlotExchangeMode(mode) ||
+        (td.exchangeMode != kExchangeNone && !IsLogSlotExchangeMode(td.exchangeMode)) ||
         rank < 0 || rank >= td.ranks || capacity < td.heads || capacity > kMaxHeads ||
         address == 0 || address % kLine != 0) {
         return false;

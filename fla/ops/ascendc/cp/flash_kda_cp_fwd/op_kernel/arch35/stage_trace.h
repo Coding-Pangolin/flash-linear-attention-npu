@@ -8,9 +8,10 @@ namespace KcpShmem {
 #if defined(KCP_STAGE_TRACE) && defined(__DAV_C310_VEC__)
 
 constexpr uint64_t kStageTraceMagic = 0x4B43505452414345ULL;  // "KCPTRACE"
-// Unused upper 32 KiB [224..256 KiB) of worker 0's 256 KiB window.scratch slot in SHMEM arena.
-constexpr uint64_t kStageTraceOffset = 224ULL * 1024ULL;
-constexpr uint32_t kStageTraceWords = 16U;  // 128 B per slot (33 slots = 4224 B << 32 KiB)
+// Upper 32 KiB [16..48 KiB) of fixed 48 KiB window.latch in SHMEM arena.
+constexpr uint64_t kStageTraceOffset = 16ULL * 1024ULL;
+constexpr uint32_t kStageTraceMaxSlots = 256U;
+constexpr uint32_t kStageTraceWords = 16U;  // 128 B per slot (256 slots = 32 KiB)
 
 enum TraceStage : uint32_t {
     kStagePrep = 0U,
@@ -92,19 +93,19 @@ struct StageTraceState {
         }
     }
 
-    __aicore__ inline void EndAndFlush(GM_ADDR arena, uint64_t scratchOffset, uint32_t rank,
+    __aicore__ inline void EndAndFlush(GM_ADDR arena, uint64_t latchOffset, uint32_t rank,
                                        uint32_t workers, uint32_t heads, uint32_t epoch,
                                        uint32_t worker, uint32_t lane, uint32_t controlWorker)
     {
         AscendC::PipeBarrier<PIPE_ALL>();
         tExit = AscendC::GetSystemCycle();
         uint32_t slot = 0xFFFFFFFFU;
-        if (lane == 0U && worker < 32U) {
+        if (lane == 0U && worker < workers) {
             slot = worker;
         } else if (lane == 1U && worker == controlWorker) {
-            slot = 32U;
+            slot = workers;
         }
-        if (slot == 0xFFFFFFFFU || arena == nullptr) {
+        if (slot >= kStageTraceMaxSlots || arena == nullptr) {
             return;
         }
         const uint64_t compTotal = stageCyc[0] + stageCyc[1] + stageCyc[2] + stageCyc[3];
@@ -133,7 +134,7 @@ struct StageTraceState {
         buf.SetValue(15, static_cast<uint64_t>(sendCount) | (static_cast<uint64_t>(recvCount) << 32));
         AscendC::PipeBarrier<PIPE_ALL>();
         AscendC::GlobalTensor<uint64_t> dst;
-        dst.SetGlobalBuffer(reinterpret_cast<__gm__ uint64_t*>(arena + scratchOffset + kStageTraceOffset) +
+        dst.SetGlobalBuffer(reinterpret_cast<__gm__ uint64_t*>(arena + latchOffset + kStageTraceOffset) +
                             static_cast<uint64_t>(slot) * kStageTraceWords);
         AscendC::DataCopy(dst, buf, kStageTraceWords);
         AscendC::PipeBarrier<PIPE_ALL>();

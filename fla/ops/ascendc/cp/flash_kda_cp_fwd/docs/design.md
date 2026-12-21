@@ -27,7 +27,7 @@ Context construction validates boundaries and stream ownership locally.
 Strict agreement adds one Gloo gather of global cuts and local failures
 before the batch ID advances. The same session flag gates forward
 agreement (including `kWireFlagSwitchReset`). Session creation retains
-its collective preflight and creation fingerprint (`switch-v5-inline-b2`)
+its collective preflight and creation fingerprint (`window-v6-decoupled`)
 so mixed versions reject before opening a window. Incompatible window
 transitions require zero host sync and zero CPU Gloo collectives:
 causally safe MR Normal <-> Range transitions with non-growing Stage B
@@ -143,16 +143,8 @@ A-Lite 因果安全 MR 切换免切窗（0 us），其余跨协议或 Stage B �
 
 4. **Flat 保存分块状态**。Key 18 仅在全局单序列、整波（`H % W == 0`）且协商选中 Stream 时启用缓存。强制 FastScan、预算不足或不满足整波时保留原路径，FastScan 不启用 relay。发送端无外部初态时，Key 18 和 Key 21 的单段 Stream 首卡按波准备缓存，再发送紧凑 E。有外部初态的首卡仍由 WindowForward 读取初态。Key 18 的收发双方使用与保存态 MR 相同的无拆分 Chunk32 生产与消费顺序，每 32 个 token 保存一次入口 h，不能合并为 Block64。沿用原缓存上限、槽位及 ready/free 同步。
 
-### 2.4 Gather 与 MR 重算的缓存边界
+### 2.4 MR 重算的缓存边界
 
-- Key 23 的跨卡 Gather 或 Direct 在本卡只含一个有前驱的段、无需 relative scores、
-  token 数为 64 的倍数、头数为 2W 的倍数且工作区可容纳全部头时准备缓存。其他情况沿用原调度。
-  无前驱的发送端仍通过 WindowForward 生成带步长的 [E | 0]，保持初态语义和远端槽位布局。
-- 需要 h 时保留每个 Chunk32 的入口状态，用 BlockSummary64 生成摘要。其余情况合并相邻块，
-  使用 BlockSummary128 和 DualHead，训练重算仍写 H0。尾卡只准备和消费缓存，无需发送摘要。
-- 有下游、至少两个 worker、至多八个 rank 且所有远端均支持 MTE 时，控制 lane 先取得本轮
-  全部发送 credit，包含仅发信号的 peer。各 AIV 按 256 字节对齐分摊完整 FP32 载荷，
-  写回完成并同步后再由控制 lane 发布 READY。其余传输沿用 GatherSend。接收和归还 credit 的协议不变。
 - Key 14 与 Key 13 共用单段重算的合并条件。每波须包含完整的 2W 头倍数且能放入缓存，
   token 数须为 64 的倍数。带外部初态的首卡保留原路径，Flex 数值修复保持启用。
   Key 12 和 Key 15 仍须保存中间 h，不能省略每对块中第二个块的入口。
@@ -168,7 +160,7 @@ Log-Slot 布局（`signals = ceil(log2(R))`，`slots = signals + 1`）支持跨 
 | `Slot[0..signals-1]` | `signals * H_cap * 128 KiB` | 跨卡接收槽（流式用 `Slot(0)`；倍增按轮用 `Slot(0..signals-1)`；`2 x K` 组内/跨组分槽） |
 | `Slot[signals]` (`sendSlot`) | `H_cap * 128 KiB` | 本地出站暂存槽（RDMA 或 `TailSplit` 汇集发送；MTE 满波直接从 UB 零拷贝直发） |
 | `window.states` | `H_cap * 64 KiB` | 本卡每头归约后的真实入口初态 `H_0(h)` |
-| `window.scratch` | `min(H_cap, 32) * 256 KiB` | 非缓存回退路径的仿射合并工作区（A5 缓存路径由 User Workspace 独立接管以支持任意核数） |
+| `window.latch` | `48 KiB`（64B 对齐，与核数无关） | `[0..16 KiB)` 互斥 `ScanLatch`/`MultiRootLatch`，`[16..48 KiB)` 可选 `stage_trace`；非缓存回退工作区统一迁入 User Workspace（每卡 SHMEM 对称堆立省 8 MiB） |
 | `window.ready[0..4*signals-1]` | `4 * signals * 64 B` | 独立 Cache Line 到达信号 `(epoch, payloadKind)`，支持多波并发发信 |
 | `window.free[0..signals-1]` | `signals * 64 B` | 槽位流控信用（初值 `1`，发前清 `0`，下游消费毕远程置 `1`） |
 | `staging / received / sent / completed` | `5 * 32 B` | 信号源暂存、错误传播与 epoch 完成标志（`completed` 切窗期间永不重置） |

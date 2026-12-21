@@ -24,7 +24,7 @@ __aicore__ inline uint32_t MultiRootEffectiveNodeSpan(const GatherForward& p, ui
 }
 constexpr uint32_t kMrDim = 128U;
 constexpr uint16_t kMrBatchCubeDone = 11U;
-constexpr uint64_t kMrLatchScratchOffset = 208ULL * 1024ULL;
+constexpr uint64_t kMrLatchScratchOffset = 0ULL;
 constexpr uint64_t kMrLatchSlotBytes = 64ULL;
 constexpr uint32_t kMrMaxLatchSlots = 256U;
 constexpr uint32_t kMrLatchSlotsPerBatch = 16U;
@@ -37,12 +37,12 @@ static_assert(kMrLatchSlotsPerBatch >= 1U + kMrMaxStageBRounds + 2U,
               "Each rolling batch needs scatter(0) + up to 8 Stage B rounds(1..8) + gather(9) + bridge(10)");
 static_assert(kMrMaxPhases * kMrLatchSlotsPerBatch <= kMrMaxLatchSlots,
               "All rolling batch latch slots must fit within kMrMaxLatchSlots");
-static_assert(kMrLatchScratchOffset + uint64_t{kMrMaxLatchSlots} * kMrLatchSlotBytes <= 224ULL * 1024ULL,
-              "MR latch scratch must not overlap 224 KiB stage_trace region");
+static_assert(kMrLatchScratchOffset + uint64_t{kMrMaxLatchSlots} * kMrLatchSlotBytes <= 16ULL * 1024ULL,
+              "MR latch scratch must fit within 16 KiB window.latch region");
 
 __aicore__ inline GM_ADDR MultiRootLatchAddr(const GatherForward& p, uint32_t slotIdx)
 {
-    return p.arena + p.window.scratch + kMrLatchScratchOffset + uint64_t{slotIdx} * kMrLatchSlotBytes;
+    return p.arena + p.window.latch + kMrLatchScratchOffset + uint64_t{slotIdx} * kMrLatchSlotBytes;
 }
 
 template<bool Cube>
@@ -234,27 +234,7 @@ __aicore__ inline bool CanRunMultiRoot2Wave(const GatherForward& p, uint32_t K, 
     if ((p.scanFlags & kScanFlagMultiRoot2Wave) == 0U || N < 4U || p.segments != 1U) {
         return false;
     }
-    if (p.heads < 64U || (p.heads & 1U) != 0U || bSlots > 8U) {
-        return false;
-    }
-    const uint32_t hWave = p.heads / 2U;
-    if (hWave < K) {
-        return false;
-    }
-    // Need separate ready lines for Scatter(K-1), Gather(K-1), and Wave 0/1 Stage B (2 * bSlots).
-    const uint32_t readyCap = 4U * p.window.signals;
-    if (readyCap < 2U * (K - 1U) + 2U * bSlots) {
-        return false;
-    }
-    const uint32_t maxStripeW = (hWave + K - 1U) / K;
-    const uint64_t wavePool = uint64_t{2U * K - 1U + bSlots} * maxStripeW * kSummary;
-    if (2ULL * wavePool > uint64_t{p.window.signals} * p.window.payloadBytes) {
-        return false;
-    }
-    if (uint64_t{K + 1U} * maxStripeW * kState > p.window.payloadBytes) {
-        return false;
-    }
-    return true;
+    return FitsTwoWave(p.heads, p.workers, K, bSlots, p.window.signals);
 }
 
 #if defined(__DAV_C310_VEC__)
@@ -1790,7 +1770,7 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
     // Wave 31-A: Prefer deterministic 64+rem split (e.g. H=96 T=8K -> [0,64) DualHead + [64,96) SameHead)
     // Use only agreed geometry for batch boundaries; RunCachedWave handles local worker counts.
     const bool useDualHeadPlusSameHeadSplit =
-        (numBatches == 2U) && (batchHeads == 64U) &&
+        (numBatches == 2U) && (batchHeads == 2U * p.workers) &&
         (p.heads > batchHeads) && ((p.heads - batchHeads) >= K);
     // Local cache residency check ONLY determines PrepareCache usage on this rank, never collective batch count!
     const bool usePrepareCache = (p.prepareCacheChunks != 0U) && incoming && (p.CacheHeads() >= batchHeads);

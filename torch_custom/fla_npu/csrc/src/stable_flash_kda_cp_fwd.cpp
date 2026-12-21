@@ -223,8 +223,8 @@ NamedKcpForward run_kcp_fwd(
         ? ((protocol >> 37) == 0 || (protocol >> 49) == 1)
         : (protocol >> 8) == 0);
     auto isLogSlot = [](int64_t mode) { return mode == 2 || mode == 5 || mode == 6; };
-    const bool modeCompatible = highBitsValid && (base_exchange_mode == 0 || base_exchange_mode == plan.exchange_mode ||
-        (isLogSlot(plan.exchange_mode) && isLogSlot(base_exchange_mode)));
+    const bool modeCompatible = highBitsValid && isLogSlot(plan.exchange_mode) &&
+        (base_exchange_mode == 0 || logSlot);
     if (partition_layout != 0 || front_num_seqs != 0 || !modeCompatible ||
         pre < 0 || pre > plan.rank || post < 0 || post >= plan.world - plan.rank ||
         (base_exchange_mode == 0 && (pre != 0 || post != 0))) {

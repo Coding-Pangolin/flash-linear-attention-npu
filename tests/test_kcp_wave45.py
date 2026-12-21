@@ -26,24 +26,24 @@ class Wave45(unittest.TestCase):
         for heads in (64, 128):
             for t, width, mb in ((16384, 32, 598), (32768, 32, 1166),
                                  (65536, 32, 2302), (131072, 16, 2302)):
-                actual = shmem._compute_mr_batch_heads(t, heads, 4)
+                actual = shmem._compute_mr_batch_heads(t, heads, 4, workers=32)
                 self.assertEqual(actual, width)
                 self.assertEqual((30 << 20) + actual * (t // 64) * 72704, mb << 20)
         for t in (4096, 8192):
-            self.assertEqual(shmem._compute_mr_batch_heads(t, 64, 4), 64)
+            self.assertEqual(shmem._compute_mr_batch_heads(t, 64, 4, workers=32), 64)
         for t, mb, width in ((16384, 1280, 64), (32768, 768, 16), (32768, 512, 12),
                              (32768, 1165, 16), (32768, 1166, 32), (32768, 2560, 64)):
-            self.assertEqual(shmem._compute_mr_batch_heads(t, 64, 4, max_total_ws_mb=mb), width)
+            self.assertEqual(shmem._compute_mr_batch_heads(t, 64, 4, workers=32, max_total_ws_mb=mb), width)
         self.assertEqual(shmem._compute_mr_batch_heads(32768, 64, 4, workers=24), 24)
         self.assertEqual(shmem._compute_mr_batch_heads(32768, 64, 4, workers=22), 20)
 
     def test_inclusive_soft_limit_and_guarded_scratch(self):
         # 64 heads at 8K use 568 MiB. Add 14 MiB tail and a 186 MiB reserve.
         args = dict(reserve_bytes=186 << 20)
-        self.assertEqual(shmem._compute_mr_batch_heads(8192, 64, 4, **args), 64)
-        self.assertEqual(shmem._compute_mr_batch_heads(8192, 64, 4, guarded=True, **args), 32)
-        self.assertEqual(shmem._compute_mr_batch_heads(32768, 64, 4, max_total_ws_mb=1166, guarded=True), 16)
-        self.assertEqual(shmem._compute_mr_batch_heads(32768, 64, 4, max_total_ws_mb=1167, guarded=True), 32)
+        self.assertEqual(shmem._compute_mr_batch_heads(8192, 64, 4, workers=32, **args), 64)
+        self.assertEqual(shmem._compute_mr_batch_heads(8192, 64, 4, workers=32, guarded=True, **args), 32)
+        self.assertEqual(shmem._compute_mr_batch_heads(32768, 64, 4, workers=32, max_total_ws_mb=1166, guarded=True), 16)
+        self.assertEqual(shmem._compute_mr_batch_heads(32768, 64, 4, workers=32, max_total_ws_mb=1167, guarded=True), 32)
 
     def bootstrap(self):
         fixture = wave43.Bootstrap()

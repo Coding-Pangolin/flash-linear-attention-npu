@@ -32,7 +32,7 @@ class Wave36(unittest.TestCase):
     def test_registry(self):
         source = (OP / "op_kernel/flash_kda_cp_fwd_tiling_key.h").read_text()
         keys = re.findall(r"^#define (KCP_FWD_KEY_\w+) (\d+)$", source, re.M)
-        self.assertEqual([int(i) for _, i in keys], list(range(24)))
+        self.assertEqual([int(i) for _, i in keys], list(range(23)))
         for block in source.split("ASCENDC_TPL_UI_LIST,")[1:]:
             self.assertEqual(re.findall(r"KCP_FWD_KEY_\w+", block.split(")")[0]), [k for k, _ in keys])
         with tempfile.TemporaryDirectory() as tmp:
@@ -47,7 +47,7 @@ class Wave36(unittest.TestCase):
             ranks = [resolve(8, 8, 48, [0, 8 * tokens], r, mode=2, capacity=64) for r in range(8)]
             self.assertEqual(len(set(ranks)), 1)
             wire, _, signature = ranks[0]
-            self.assertEqual(wire, 0x2c04000080002)
+            self.assertEqual(wire, 0x2be4000080002)
             self.assertEqual(len(signature), shmem.PROTOCOL_WORDS)
             self.assertEqual(signature[-1], tokens == 256)
             cases.append(signature)
@@ -115,8 +115,8 @@ class Wave36(unittest.TestCase):
             self.assertEqual(len(set(plans)), 1)
             self.assertEqual(plans[0][2][22], 32)
         self.assertEqual(shmem._cache_capacity(128, 32, 64 << 20, 64, True), 0)
-        self.assertEqual(shmem._compute_mr_batch_heads(16384, 128, 8, max_total_ws_mb=64), 0)
-        self.assertEqual(shmem._compute_mr_batch_heads(8192, 96, 8, max_total_ws_mb=1024), 96)
+        self.assertEqual(shmem._compute_mr_batch_heads(16384, 128, 8, workers=32, max_total_ws_mb=64), 0)
+        self.assertEqual(shmem._compute_mr_batch_heads(8192, 96, 8, workers=32, max_total_ws_mb=1024), 96)
 
     def test_switch_sets_inline_bit_and_poisons_on_launch_failure(self):
         state = object.__new__(shmem._ShmemState)

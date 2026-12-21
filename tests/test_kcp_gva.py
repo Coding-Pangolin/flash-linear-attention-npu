@@ -350,10 +350,10 @@ class KcpGvaHostTests(unittest.TestCase):
                     patch.dict(os.environ, GLOO_SOCKET_IFNAME="lo"):
                 mp.spawn(_gloo_gva_rank, args=((Path(tmp) / "store").as_uri(), mode), nprocs=2)
 
-    def test_source_invariants_host_abi_5_zero_opdef_delta_and_all_four_inits(self):
-        # 1. HOST_ABI stays 5
+    def test_source_invariants_host_abi_6_zero_opdef_delta_and_all_four_inits(self):
+        # 1. HOST_ABI upgraded to 6 (Wave 62 ABI v6; GVA adds zero extra ABI/opdef delta)
         session_api = (ROOT / "torch_custom/fla_npu/csrc/include/kcp_shmem/session_api.h").read_text(encoding="utf-8")
-        self.assertRegex(session_api, r"KCP_HOST_ABI_VERSION\s*=\s*5\b")
+        self.assertRegex(session_api, r"KCP_HOST_ABI_VERSION\s*=\s*6\b")
 
         # 2. All 4 WindowForward::Init call sites pass qkGroup (never hardcoded 1)
         gather_h = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/gather_forward.h").read_text(encoding="utf-8")

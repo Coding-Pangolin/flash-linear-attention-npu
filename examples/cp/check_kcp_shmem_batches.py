@@ -418,7 +418,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", default="auto")
-    parser.add_argument("--exchange-mode", default="all_gather_pruned_em")
+    parser.add_argument("--exchange-mode", default="hierarchical_scan")
     parser.add_argument("devices", type=int, nargs="+")
     parser.add_argument("--heads", type=int, default=17)
     parser.add_argument("--boundary-sweep", action="store_true", help="also check chunk and 128-token window edges")

@@ -37,34 +37,11 @@ constexpr uint16_t kProductDone = 11;
 static_assert(KcpSummary32::kScratchBytes <= kPrefixWorker);
 static_assert(KcpSummary32::kPayload * sizeof(float) == kSummary);
 
-__aicore__ inline void GatherMerge(const GatherForward& p, uint32_t worker, uint32_t lane)
+__aicore__ inline GM_ADDR WorkerScratchAddr(const GatherForward& p, GM_ADDR workspace, uint32_t worker = 0U)
 {
-    auto* product = p.arena + p.window.scratch + uint64_t{worker} * kPrefixWorker;
-#if defined(__DAV_C310_CUBE__)
-    TPipe pipe;
-    KcpState::ChunkGemmTiles<64, kDim, float> gemm;
-    gemm.Init(pipe);
-#endif
-    for (uint32_t head = worker; head < p.heads; head += p.workers) {
-#if defined(__DAV_C310_VEC__)
-        MovePrefixRowsHint(p.State(head), p.Slot(p.firstSource, head), lane, kDim, 2 * kDim, true, false);
-#endif
-        for (uint32_t source = p.firstSource + 1; source < p.rank; ++source) {
-            auto* summary = p.Slot(source, head);
-#if defined(__DAV_C310_CUBE__)
-            CrossCoreWaitFlag<4, PIPE_MTE2>(kProductInput);
-            CrossCoreWaitFlag<4, PIPE_MTE2>(kProductInput + 16);
-            gemm.template Run<kDim, kDim, kDim, float, float, true>(
-                summary + kDim * sizeof(float), p.State(head), product, 2 * kDim);
-            CrossCoreSetFlag<4, PIPE_FIX>(kProductOutput);
-            CrossCoreSetFlag<4, PIPE_FIX>(kProductOutput + 16);
-#else
-            CrossCoreSetFlag<4, PIPE_MTE3>(kProductInput);
-            CrossCoreWaitFlag<4, PIPE_MTE2>(kProductOutput);
-            MovePrefixRows<true>(p.State(head), product, lane, kDim, kDim, summary);
-#endif
-        }
-    }
+    return (p.prepareCacheChunks != 0U)
+        ? KcpCache32::SummaryScratchAddr(workspace, p.CacheHeads(), p.prepareCacheChunks, p.workers, worker)
+        : (workspace + uint64_t{worker} * kPrefixWorker);
 }
 
 // Direct log steps take precedence. A negative in-kernel bound selects bounded sigmoid.
@@ -1016,33 +993,6 @@ public:
         RunSummaryImpl<false, false>(sendSlot, p_.segments - 1);
     }
 
-    // Host admits only complete pairs and two whole heads per worker per iteration.
-    // Keep raw Chunk32 factors for h. FlexMath still owns anchor repair in both cases.
-    __aicore__ inline void PrepareGather()
-    {
-        KCP_TRACE_COMPUTE(p_, kStagePrep);
-        if (p_.caches.h != nullptr) {
-            RunSummaryImpl<true, true, false, false, false>(0, 0, 0, p_.heads);
-        } else {
-            RunSummaryImpl<true, true, false, true, false>(0, 0, 0, p_.heads);
-        }
-    }
-
-    __aicore__ inline void RunCachedGather()
-    {
-        KCP_TRACE_COMPUTE(p_, kStageFwd);
-        if (p_.caches.h != nullptr) {
-            KcpCachedForward::Run<kIsCube, false, false, true>(
-                p_, workspace_, worker_, lane_, 0U, true, nullptr, nullptr, 0U, p_.heads);
-        } else if (p_.caches.h0 != nullptr) {
-            KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
-                p_, workspace_, worker_, lane_, 0U, true);
-        } else {
-            KcpCachedForward::RunDualStreamDualHead<kIsCube>(
-                p_, workspace_, worker_, lane_, 0U, true);
-        }
-    }
-
     __aicore__ inline void SummaryCached(uint32_t sendSlot)
     {
         PrepareCacheOnly();
@@ -1814,12 +1764,6 @@ public:
         GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, segment, initial, firstPairReady);
     }
 
-    __aicore__ inline void Merge()
-    {
-        KCP_TRACE_COMPUTE(p_, kStageMerge);
-        GatherMerge(p_, worker_, lane_);
-    }
-
     template<bool BypassL2 = false>
     __aicore__ inline void SeedState(uint32_t slot, uint32_t head)
     {
@@ -1963,9 +1907,7 @@ private:
 #if defined(KCP_SHMEM_SCAN_L1_SUMMARY)
         schedule.cacheChunks = SaveCache ? p_.prepareCacheChunks : 0U;
         schedule.cacheHeads = SaveCache ? p_.CacheHeads() : 0U;
-        GM_ADDR summaryScratch = SaveCache
-            ? KcpCache32::SummaryScratchAddr(workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, 0U)
-            : (p_.arena + p_.window.scratch);
+        GM_ADDR summaryScratch = WorkerScratchAddr(p_, workspace_, 0U);
         KcpSummary32::Inputs inputs{
             p_.k, p_.v, p_.gate, p_.beta, p_.alpha, p_.bias,
             CacheOnly ? nullptr : p_.Slot(sendSlot), summaryScratch, nullptr,
@@ -1984,7 +1926,7 @@ private:
 #else
         KcpSummary32::Inputs inputs{
             p_.k, p_.v, p_.gate, p_.beta, p_.alpha, p_.bias,
-            p_.Slot(sendSlot), p_.arena + p_.window.scratch, nullptr, p_.q};
+            p_.Slot(sendSlot), WorkerScratchAddr(p_, workspace_, 0U), nullptr, p_.q};
         KcpSummary32::Run<Policy, int32_t, true>(inputs, schedule);
 #endif
     }
@@ -2022,15 +1964,13 @@ __aicore__ inline void RunFamily(const GatherForward& input, GM_ADDR workspace)
         RunMultiRoot<T, cube>(p, work, worker, lane);
     } else if constexpr (T::isFlat) {
         RunFlat<T, cube>(p, work, worker, lane);
-    } else if constexpr (T::isCommFallback) {
+    } else {
+        static_assert(T::isCommFallback);
         RunCommFallback<T, cube>(p, work, worker, lane);
-    } else
-#endif
-    {
-        RunGeneric<T, cube>(p, work, worker, lane);
     }
+#endif
 #if defined(KCP_STAGE_TRACE) && defined(__DAV_C310_VEC__)
-    traceState.EndAndFlush(p.arena, p.window.scratch, p.rank, p.workers,
+    traceState.EndAndFlush(p.arena, p.window.latch, p.rank, p.workers,
                            p.heads, p.epoch, worker, lane, p.controlWorker);
 #endif
 }

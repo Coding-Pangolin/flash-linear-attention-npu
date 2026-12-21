@@ -119,15 +119,15 @@ struct GatherForward {
 };
 
 #if defined(__DAV_C310_VEC__) || defined(__DAV_C310_CUBE__)
-// Scan and Multi-Root are mutually exclusive. Reuse worker 0's latch area
-// below stage trace (224 KiB), one independent cache line per receive.
+// Scan and Multi-Root are mutually exclusive. Use window.latch [0..16 KiB),
+// one independent cache line per receive.
 // At most four waves of 31 doubling rounds, including both hierarchy stages.
-constexpr uint64_t kScanLatchOffset = 208ULL * 1024ULL;
-static_assert(kScanLatchOffset + 4ULL * 31ULL * 64ULL <= 224ULL * 1024ULL);
+constexpr uint64_t kScanLatchOffset = 0ULL;
+static_assert(kScanLatchOffset + 4ULL * 31ULL * 64ULL <= 16ULL * 1024ULL);
 
 __aicore__ inline __attribute__((always_inline)) GM_ADDR ScanLatch(const GatherForward& p, uint32_t index)
 {
-    return p.arena + p.window.scratch + kScanLatchOffset + uint64_t{index} * 64ULL;
+    return p.arena + p.window.latch + kScanLatchOffset + uint64_t{index} * 64ULL;
 }
 
 #if defined(__DAV_C310_VEC__)
@@ -171,205 +171,6 @@ __aicore__ inline __attribute__((always_inline)) bool LatchScanRound(
 #endif
 
 #if defined(__DAV_C310_VEC__)
-__aicore__ inline void TraceGather(uint32_t stage)
-{
-    (void)stage;
-}
-
-// Uniform across AIVs. Keep the original control-lane path for mixed transports.
-__aicore__ inline bool CanGatherMte(const GatherForward& p)
-{
-    if (p.postNumRanks == 0U || p.workers < 2U || p.ranks > 8U) {
-        return false;
-    }
-    for (uint32_t peer = 0; peer < p.ranks; ++peer) {
-        if (peer != p.rank && !IsMtePeer(p.rankToPe[peer])) {
-            return false;
-        }
-    }
-    return true;
-}
-
-__aicore__ inline void GatherSendMte(const GatherForward& p, uint32_t worker, uint32_t lane)
-{
-    const bool control = worker == p.controlWorker && lane == 0U;
-    const bool direct = p.exchangeMode == kExchangeDirect;
-    const uint32_t begin = direct ? p.rank + 1U : 0U;
-    const uint32_t end = direct ? p.rank + p.postNumRanks + 1U : p.ranks;
-    auto* sent = p.arena + p.window.sent;
-    // Claim every credit, including signal-only peers, before touching remote slots.
-    if (control && !IsErrorMarked(sent)) {
-        for (uint32_t peer = begin; peer < end; ++peer) {
-            if (peer == p.rank) {
-                continue;
-            }
-            auto* credit = p.arena + p.window.free + uint64_t{peer} * kLine;
-            if (!Wait(credit, 1U)) {
-                Mark(sent, kError);
-                break;
-            }
-            Mark(credit, 0U);
-        }
-    }
-    SyncAll<true>();
-    const bool healthy = !IsErrorMarked(sent);
-    if (healthy) {
-        const uint32_t first = p.exchangeMode == kExchangeAllGather ? 0U : p.rank + 1U;
-        const uint32_t limit = p.exchangeMode == kExchangeAllGather ? p.ranks : p.rank + p.postNumRanks + 1U;
-        for (uint32_t peer = first; peer < limit; ++peer) {
-            if (peer != p.rank) {
-                PutRangeMtePingPong(p.Slot(p.rank), p.Slot(p.rank), 0U, uint64_t{p.heads} * kSummary,
-                                    worker, p.workers, lane, p.rankToPe[peer]);
-            }
-        }
-    }
-    // PutRange drains both MTE3 banks. READY must follow the last lane's write.
-    SyncAll<true>();
-    if (control && healthy) {
-        for (uint32_t peer = begin; peer < end; ++peer) {
-            if (peer != p.rank) {
-                const bool payload = p.exchangeMode == kExchangeAllGather ||
-                    (peer > p.rank && peer - p.rank <= p.postNumRanks);
-                Publish(p.arena + p.window.ready + uint64_t{p.rank} * kLine,
-                        p.arena + p.window.staging, p.epoch, p.rankToPe[peer], payload);
-            }
-        }
-        Mark(sent, p.epoch);
-    }
-}
-
-__aicore__ inline void GatherSend(const GatherForward& p)
-{
-    auto* sent = p.arena + p.window.sent;
-    if (Wait(sent, kError)) {
-        return;
-    }
-    bool healthy = true;
-    if (p.postNumRanks != 0) {
-        TraceGather(0);
-    }
-    const bool direct = p.exchangeMode == kExchangeDirect;
-    const uint32_t begin = direct ? p.rank + 1 : 0;
-    const uint32_t end = direct ? p.rank + p.postNumRanks + 1 : p.ranks;
-    bool started = false;
-    for (uint32_t peer = begin; peer < end && healthy; ++peer) {
-        if (peer == p.rank) {
-            continue;
-        }
-        auto* credit = p.arena + p.window.free + uint64_t{peer} * kLine;
-        healthy = Wait(credit, 1U);
-        if (healthy) {
-            Mark(credit, 0U);
-            const uint32_t pe = p.rankToPe[peer];
-            if (!IsUdmaPeer(pe)) {
-                aclshmem_quiet();
-            }
-            const bool needsSummary = peer > p.rank && peer - p.rank <= p.postNumRanks;
-            const bool hasPayload = p.postNumRanks != 0 &&
-                (p.exchangeMode == kExchangeAllGather || needsSummary);
-            if (hasPayload) {
-                if (!started) {
-                    TraceGather(1);
-                    started = true;
-                }
-                PutBytes(p.Slot(p.rank), p.Slot(p.rank), p.heads * kSummary, pe);
-            }
-            // Signal-only sends hold the same credit. The READY line itself
-            // must not be overwritten before the receiver observes this epoch.
-            Publish(p.arena + p.window.ready + uint64_t{p.rank} * kLine,
-                    p.arena + p.window.staging, p.epoch, pe, hasPayload);
-        }
-    }
-    Mark(sent, healthy ? p.epoch : kError);
-}
-
-__aicore__ inline void GatherReceive(const GatherForward& p)
-{
-    auto* received = p.arena + p.window.received;
-    if (Wait(received, kError)) {
-        return;
-    }
-    const bool direct = p.exchangeMode == kExchangeDirect;
-    const uint32_t begin = direct ? p.firstSource : 0;
-    const uint32_t end = direct ? p.rank : p.ranks;
-    bool healthy = true;
-    for (uint32_t source = begin; source < end && healthy; ++source) {
-        if (source != p.rank) {
-            const bool required = source >= p.firstSource && source < p.rank;
-            healthy = Wait(p.arena + p.window.ready + uint64_t{source} * kLine, p.epoch, 1, required);
-        }
-    }
-    Mark(received, healthy ? p.epoch : kError);
-    if (healthy) {
-        TraceGather(2);
-    }
-}
-
-__aicore__ inline void GatherRelease(const GatherForward& p)
-{
-    const bool received = Wait(p.arena + p.window.received, p.epoch);
-    if (received) {
-        const bool direct = p.exchangeMode == kExchangeDirect;
-        const uint32_t begin = direct ? p.firstSource : 0;
-        const uint32_t end = direct ? p.rank : p.ranks;
-        for (uint32_t source = begin; source < end; ++source) {
-            if (source != p.rank) {
-                const uint32_t releaseQp = UdmaQpCount(2U) >= 2U ? 1U : 0U;
-                Publish(p.arena + p.window.free + uint64_t{p.rank} * kLine,
-                        p.arena + p.window.staging + kLine, 1U, p.rankToPe[source], 0U, releaseQp);
-            }
-        }
-    }
-    const bool sent = Wait(p.arena + p.window.sent, p.epoch);
-    Mark(p.arena + p.window.completed, received && sent ? p.epoch : kError);
-}
-
-__aicore__ inline bool ScanSendRound(const GatherForward& p, uint32_t distance, uint32_t slot)
-{
-    auto* credit = p.arena + p.window.free + uint64_t{slot} * kLine;
-    if (Wait(p.arena + p.window.received, kError) || !Wait(credit, 1U)) {
-        return false;
-    }
-    Mark(credit, 0);
-    const uint32_t peer = p.rankToPe[p.rank + distance];
-    PutBytes(p.Slot(slot), p.Slot(p.window.signals), p.heads * kSummary, peer);
-    Publish(p.arena + p.window.ready + uint64_t{slot} * kLine,
-            p.arena + p.window.staging, p.epoch, peer, 1);
-    return true;
-}
-
-__aicore__ inline bool ScanReceiveRound(const GatherForward& p, uint32_t slot)
-{
-    const bool healthy = Wait(p.arena + p.window.ready + uint64_t{slot} * kLine, p.epoch, 1, true);
-    if (!healthy) {
-        Mark(p.arena + p.window.received, kError);
-    }
-    return healthy;
-}
-
-#if defined(KCP_SHMEM_SCAN_PREPARE_MTE_CONTROL) && defined(__DAV_C310_VEC__)
-__aicore__ inline bool CanPrepareScanControl(const GatherForward& p, uint32_t pre)
-{
-    constexpr uint64_t prefixScratchBytes = 16 * 1024;
-    const auto* state = aclshmemi_get_state();
-    const uint64_t offset = state->mte_config.aclshmem_ub;
-    const uint32_t bytes = state->mte_config.ub_size;
-    // Both the prefix merge and the credit publication must stay below
-    // the first pair's live Q/K/gate factors. Quiet can touch other engines.
-    if (offset >= prefixScratchBytes || bytes < kLine || bytes > prefixScratchBytes - offset ||
-        aclshmemi_filter_unsupported_quiet_transports(aclshmemi_get_quiet_transport_mask()) != 0) {
-        return false;
-    }
-    for (uint32_t distance = 1; distance <= pre; distance <<= 1) {
-        const int32_t peer = static_cast<int32_t>(p.rankToPe[p.rank - distance]);
-        if ((state->topo_list[peer] & ACLSHMEM_TRANSPORT_MTE) == 0U) {
-            return false;
-        }
-    }
-    return true;
-}
-#endif
-
 __aicore__ inline void ScanRelease(const GatherForward& p, uint32_t pre, bool healthy)
 {
     // Wave 57-lite (expB): directRelay is disabled, so r0->r2 credit release MUST match.

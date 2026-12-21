@@ -11,14 +11,12 @@ import threading
 from weakref import WeakKeyDictionary
 
 KCP_FORWARD_MODES = {
-    "all_gather_em": 1,
     "ptp_scan_em": 2,
-    "ptp_direct_em": 3,
-    "all_gather_pruned_em": 4,
     "intra_direct_relay": 5,
     "hierarchical_scan": 6,
 }
 KCP_LOG_SLOT_MODES = (2, 5, 6)
+_MAX_FORWARD_WORKERS = 64
 # Wire v1, in lockstep with forward_plan.h. Algorithm zero is reserved for
 # legacy native callers. Never renegotiate after submission.
 _BASIC, _FAST, _STREAM, _HIER, _HIER_WAVE, _NORMAL, _RANGE, _TWO_WAVE = range(1, 9)
@@ -57,7 +55,7 @@ class HostLibrary:
         words_ptr = C.POINTER(C.c_int64)
         config_ptr = C.POINTER(Config)
         self._version = self._bind("abi_version", C.c_uint32)
-        if self._version() != 5:
+        if self._version() != 6:
             raise RuntimeError(f"incompatible KCP Host ABI in {path}")
         self._error = self._bind("last_error", C.c_char_p)
         self._plan = self._bind("plan_forward", C.c_int, config_ptr, C.POINTER(ForwardPlan))
@@ -239,7 +237,7 @@ def _build_fingerprint(npu, device, abi):
     if not name and hasattr(npu, "get_device_name"):
         name = npu.get_device_name(device.index)
     # Mixed control protocols must fail the existing preflight on every rank.
-    return abi, name, cores, getattr(props, "vector_core_num", None), "switch-v5-inline-b2"
+    return abi, name, cores, getattr(props, "vector_core_num", None), "window-v6-decoupled"
 
 
 def _agree(group, signature, error=None):
@@ -316,18 +314,29 @@ def _mr_stage_b_slots(nodes, radix4):
     return slots
 
 
-def _compute_mr_batch_heads(tokens, heads, k_local, *, workers=32, reserve_bytes=16 * 1024 * 1024,
+def _fits_two_wave(heads, workers, k, slots, signals):
+    if not k or not workers or heads < 2 * workers or heads % 2 or heads // 2 < k or slots > 8:
+        return False
+    stripe = (heads // 2 + k - 1) // k
+    return (4 * signals >= 2 * (k - 1 + slots)
+            and 2 * (2 * k - 1 + slots) * stripe <= signals * heads
+            and (k + 1) * stripe <= 2 * heads)
+
+
+def _compute_mr_batch_heads(tokens, heads, k_local, *, workers, reserve_bytes=16 * 1024 * 1024,
                             max_total_ws_mb=None, guarded=False):
     """Choose a collective MR width, including fixed scratch in both limits."""
     fit_heads = _cache_capacity(tokens, workers, reserve_bytes, max_total_ws_mb, guarded, mr_heads=heads)
     if fit_heads >= heads:
         return heads
+    align = workers
+    half_align = max(k_local, workers // 2)
     if max_total_ws_mb is None and fit_heads == workers:
         bh = (workers // k_local) * k_local
-    elif fit_heads >= 32:
-        bh = (fit_heads // 32) * 32
-    elif fit_heads >= 16:
-        bh = 16
+    elif align > 0 and fit_heads >= align:
+        bh = (fit_heads // align) * align
+    elif fit_heads >= half_align:
+        bh = half_align
     else:
         bh = (fit_heads // k_local) * k_local
     if bh < k_local:
@@ -342,31 +351,30 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
     # For fixed workers and width, storage increases up to each cache-fit boundary.
     # Invert PrepareBytesPerHead in chunk pairs, including the odd last chunk.
     saved = full or intermediate
-    log = mode in KCP_LOG_SLOT_MODES
     hierarchical = (world > k if mode != 6 or not mr else
                     heads >= k and (world == 4 or (world > 4 and (world >= 8 or world > k))))
     mr = mode == 6 and mr and hierarchical and _mr_slots(world, heads, k) >= 0
-    hier = log and hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
-    repair = guarded or saved or not log or (hier and not ((world // k) & (world // k - 1)))
+    hier = hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
+    repair = guarded or saved or (hier and not ((world // k) & (world // k - 1)))
     if mr and (training or saved) and limit is not None:
         limit = min(limit, _FULL_MR_MB)
     ceiling = (limit or _AUTO_CACHE_MB) << 20
-    chunks = (tokens + 31) // 32 if log else tokens // 64 * 2
-    # SubWave adds a split every four chunks, up to 32 workers. Scan cache
+    chunks = (tokens + 31) // 32
+    # SubWave adds a split every four chunks, up to _MAX_FORWARD_WORKERS workers. Scan cache
     # boundaries separately in each interval, including its last chunk.
+    worker_limit = min(_MAX_FORWARD_WORKERS, cores)
     splits = 1
-    if log and not full:
-        splits = max(1, min(cores // heads, chunks // 4, (32 + heads - 1) // heads))
+    if not full:
+        splits = max(1, min(cores // heads, chunks // 4, (worker_limit + heads - 1) // heads))
     peak = 0
     for sub in range(1, splits + 1):
         end = chunks if sub == splits else 4 * (sub + 1) - 1
-        workers = min(32, cores, sub * heads)
+        workers = min(worker_limit, sub * heads)
         scratch = workers * (32 << 10) if repair else 0
         fixed = reserve + scratch + workers * (448 << 10)
         if fixed > ceiling:
             raise ValueError("workspace budget below system and worker scratch reserve")
-        if repair:
-            peak = max(peak, reserve + scratch)
+        peak = max(peak, reserve + scratch + workers * (256 << 10))
         widths = range(1, heads + 1) if mr else (heads, workers, 2 * workers)
         limits = [(ceiling, width) for width in widths]
         if mr and limit is None:
@@ -374,16 +382,12 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
         for budget, width in limits:
             pairs, tail = divmod(max(0, budget - fixed) // width, _prepare_bytes(2))
             n = min(end, pairs * 2 + int(tail >= _prepare_bytes(1)))
-            if not log:
-                n -= n % 2
             if not n or (sub > 1 and n < 4 * sub):
                 continue
             size = _prepare_bytes(n)
             if mr:
                 batch = _compute_mr_batch_heads(n * 32, heads, k, workers=workers, reserve_bytes=reserve,
                                                 max_total_ws_mb=limit, guarded=repair)
-            elif not log:
-                batch = heads if heads % (2 * workers) == 0 else 0
             else:
                 fit = (ceiling - fixed) // size
                 waves = (heads + workers - 1) // workers
@@ -434,11 +438,10 @@ def estimate_flash_kda_cp_memory_bytes(*, world_size, num_heads, max_tokens_per_
             raise NotImplementedError(f"unsupported forward memory backend {plan.arch}")
         window, heap = plan.window_bytes, plan.heap_bytes
     else:
-        log = mode in KCP_LOG_SLOT_MODES
-        signals = (w - 1).bit_length() if log else w
-        barrier_rounds = (w - 1).bit_length()
-        after_completed = ((signals + log) * h * 131072 + h * 65536 + min(h, 32) * 262144
-                           + ((5 if log else 2) * signals + 5) * 32)
+        signals = (w - 1).bit_length()
+        barrier_rounds = signals
+        after_completed = ((signals + 1) * h * 131072 + h * 65536 + 49152
+                           + (5 * signals + 5) * 32)
         barrier_a = (after_completed + 63) & ~63
         window = barrier_a + (2 * barrier_rounds + 1) * 64
         heap = ((window - 1) // (2 << 20) + 2) * (2 << 20)
@@ -657,11 +660,12 @@ class _ShmemState:
             base_mode = 2
         tokens = batch.metadata.num_tokens
         cores = self.aic_cores
-        workers = min(cores, actual_heads, 32)
+        worker_limit = min(cores, _MAX_FORWARD_WORKERS)
+        workers = min(worker_limit, actual_heads)
         if fast_a5 and base_mode in KCP_LOG_SLOT_MODES and not disable_recompute:
             sub = min(cores // actual_heads, ((tokens + 31) // 32) // 4)
             if sub >= 2:
-                workers = min(32, sub * actual_heads)
+                workers = min(worker_limit, sub * actual_heads)
         max_ws_mb = None if getattr(session, "_auto_cache", False) else getattr(session, "_max_cache_mb", None)
         # Encode the requested ceiling before applying any saved-MR cap.
         # Bits 50..62 reserve zero for auto. Bias by one so 8192 fits.
@@ -739,11 +743,8 @@ class _ShmemState:
                 # Disable 2-Wave whenever rolling (mr_batch_heads < actual_heads) or uncached fallback (0).
                 if (plain and not dual_bridge and mr_batch_heads == actual_heads and
                         bool(getattr(session, "_mr_2wave", False)) and span_all_ranks and
-                        actual_heads >= 64 and (actual_heads % 2 == 0) and
-                        num_nodes >= 4 and (actual_heads // 2 >= k_local) and
-                        4 * signals >= 2 * (k_local - 1) + 2 * b_slots and
-                        2 * (2 * k_local - 1 + b_slots) * ((actual_heads // 2 + k_local - 1) // k_local)
-                        <= signals * actual_heads and
+                        num_nodes >= 4 and
+                        _fits_two_wave(actual_heads, workers, k_local, b_slots, signals) and
                         _cache_capacity(tokens, workers, self.mix_reserve, max_ws_mb, True, mr_heads=actual_heads) >= actual_heads):
                     mr_2w = True
                     mr_flags |= 1 << 18
@@ -783,7 +784,7 @@ class _ShmemState:
                     if stream:
                         algorithm, relay = _STREAM, True
         if base_mode in KCP_LOG_SLOT_MODES:
-            exchange_arg |= ((1 << 19) | (algorithm << 37) | (workers << 41) |
+            exchange_arg |= ((1 << 19) | (algorithm << 37) | ((workers - 1) << 41) |
                              (relay << 47) | (half << 48) | (1 << 49))
         exchange_arg |= cache_bits
         # FastScan's extra ready[signals] publication belongs to the whole

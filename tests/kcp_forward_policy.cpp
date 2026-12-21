@@ -33,9 +33,9 @@ template<unsigned I> constexpr bool CheckRow()
         S::INFER, S::INFER, S::INFER, S::INFER, S::INFER, S::INFER,
         S::INFER_H, S::RECOMPUTE, S::RECOMPUTE, S::TRAIN_SAVED,
         S::INFER, S::INFER, S::INFER_H, S::RECOMPUTE, S::RECOMPUTE, S::TRAIN_SAVED,
-        S::RUNTIME, S::RUNTIME};
+        S::RUNTIME};
     static_assert(T::save == saves[I]);
-    static_assert(T::family == (I <= 15 ? F::MR : I <= 21 ? F::FLAT : I == 22 ? F::COMM_FALLBACK : F::GENERIC));
+    static_assert(T::family == (I <= 15 ? F::MR : I <= 21 ? F::FLAT : F::COMM_FALLBACK));
     static_assert(T::staticMath == (I <= 11 || I == 13 || I == 16 || I == 19));
     if constexpr (T::staticMath) {
         using M = typename T::Math;
@@ -45,8 +45,13 @@ template<unsigned I> constexpr bool CheckRow()
     if constexpr (I > 0) return CheckRow<I - 1>();
     return true;
 }
-static_assert(CheckRow<23>());
-static_assert(!FitsTwoWave(66, 2, 3, 3) && FitsTwoWave(64, 2, 3, 3));
+static_assert(CheckRow<22>());
+static_assert(!FitsTwoWave(66, 32, 2, 3, 3) && FitsTwoWave(64, 32, 2, 3, 3));
+static_assert(!FitsTwoWave(64, 0, 2, 3, 3));
+static_assert(FitsTwoWave(32, 16, 4, 3, 4) && !FitsTwoWave(30, 16, 4, 3, 4));
+static_assert(FitsTwoWave(48, 24, 4, 3, 4) && !FitsTwoWave(46, 24, 4, 3, 4));
+static_assert(FitsTwoWave(96, 48, 8, 3, 5) && !FitsTwoWave(94, 48, 8, 3, 5));
+static_assert(FitsTwoWave(128, 64, 8, 3, 5) && !FitsTwoWave(126, 64, 8, 3, 5));
 
 static void CheckCacheBudget()
 {
@@ -87,9 +92,21 @@ static void CheckWireBudgets()
         const auto fit = budget.fitHeads(fixed, bytes, heads, workers, wire.mr());
         unsigned width = ScanCacheHeads(heads, workers, fit, false, wire.algorithm() == Protocol::Stream);
         if (wire.mr()) {
-            const auto stripe = budget.automatic && fit == workers ? wire.width() :
-                                fit >= 32 ? 32 : fit >= 16 ? 16 : wire.width();
-            width = fit == heads ? heads : fit - fit % stripe;
+            const auto half = std::max(wire.width(), workers / 2);
+            if (fit == heads) {
+                width = heads;
+            } else if (budget.automatic && fit == workers) {
+                width = (workers / wire.width()) * wire.width();
+            } else if (fit >= workers) {
+                width = (fit / workers) * workers;
+            } else if (fit >= half) {
+                width = half;
+            } else {
+                width = (fit / wire.width()) * wire.width();
+            }
+            if (width < wire.width()) {
+                width = 0;
+            }
             if (width) {
                 const auto phases = (heads + width - 1) / width;
                 if (phases > kMrMaxPhases || heads / phases < wire.width()) width = 0;
@@ -121,7 +138,6 @@ int main(int argc, char** argv)
             assert(SelectKernelId(F::MR, save, m) == expected[0][i][m]);
             assert(SelectKernelId(F::FLAT, save, m) == expected[1][i][m]);
             assert(SelectKernelId(F::COMM_FALLBACK, save, m) == 22);
-            assert(SelectKernelId(F::GENERIC, save, m) == 23);
         }
     }
     for (unsigned f = 0; f < 16; ++f) {
@@ -137,16 +153,20 @@ int main(int argc, char** argv)
     assert(ResolveSavePolicy(false, true, true) == S::INVALID);
     assert(ResolveSavePolicy(true, true, false) == S::INVALID);
     assert(SelectKernelId(F(-1), S::INFER, 0) == kInvalidKernelId);
-    assert(SelectKernelId(F::GENERIC, S(-1), 0) == kInvalidKernelId);
-    assert(SelectKernelId(F::GENERIC, S::RUNTIME, 0) == kInvalidKernelId);
+    assert(SelectKernelId(F::COMM_FALLBACK, S(-1), 0) == kInvalidKernelId);
+    assert(SelectKernelId(F::COMM_FALLBACK, S::RUNTIME, 0) == kInvalidKernelId);
     assert(SelectKernelId(F::MR, S::INFER, -1) == kInvalidKernelId);
     assert(SelectKernelId(F::COMM_FALLBACK, S::INFER, 12) == kInvalidKernelId);
     assert(!WirePlan{-1}.valid() && !WirePlan{(1LL << 50) | 6}.valid());
     assert(!WirePlan{(1LL << 36) | 6}.valid());
-    constexpr int64_t fast = (1LL << 49) | (32LL << 41) | (2LL << 37) | (1LL << 19) | 2;
-    static_assert(WirePlan{fast}.valid());
-    static_assert(!WirePlan{fast ^ (32LL << 41)}.valid()); // No workers.
-    static_assert(!WirePlan{fast | (1LL << 41)}.valid()); // Worker overflow.
+    constexpr int64_t fast = (1LL << 49) | (31LL << 41) | (2LL << 37) | (1LL << 19) | 2;
+    constexpr int64_t fast1 = (1LL << 49) | (0LL << 41) | (2LL << 37) | (1LL << 19) | 2;
+    constexpr int64_t fast64 = (1LL << 49) | (63LL << 41) | (2LL << 37) | (1LL << 19) | 2;
+    static_assert(WirePlan{fast}.valid() && WirePlan{fast}.workers() == 32);
+    static_assert(WirePlan{fast1}.valid() && WirePlan{fast1}.workers() == 1);
+    static_assert(WirePlan{fast64}.valid() && WirePlan{fast64}.workers() == 64);
+    static_assert(WirePlan{2}.valid() && WirePlan{2}.workers() == 0);
+    static_assert(!WirePlan{1}.valid() && !WirePlan{3}.valid() && !WirePlan{4}.valid());
     static_assert(!WirePlan{fast | (1LL << 48)}.valid()); // Half outside Stream.
     static_assert(!WirePlan{fast | (1LL << 16)}.valid()); // MR on a Flat plan.
     static_assert(!WirePlan{fast | (8LL << 37)}.valid()); // Unknown algorithm.
@@ -156,10 +176,13 @@ int main(int argc, char** argv)
     static_assert(WirePlan{fast}.cacheMb() == 0);
     static_assert(kWireFlagSwitchReset == (1LL << 7) && kFlagSwitchReset == (1U << 17));
     static_assert(!WirePlan{kWireFlagSwitchReset}.valid()); // switchReset invalid on mode 0.
+    static_assert(!WirePlan{kWireFlagSwitchReset | 1}.valid() &&
+                  !WirePlan{kWireFlagSwitchReset | 3}.valid() &&
+                  !WirePlan{kWireFlagSwitchReset | 4}.valid());
     static_assert(WirePlan{fast | kWireFlagSwitchReset}.valid());
     static_assert(WirePlan{fast | kWireFlagSwitchReset}.switchReset());
     static_assert(WirePlan{fast | kWireFlagSwitchReset}.mode() == kExchangeScan);
-    static_assert(WirePlan{kWireFlagSwitchReset | kExchangeAllGather}.valid());
+    static_assert(WirePlan{kWireFlagSwitchReset | kExchangeScan}.valid());
     for (int64_t mb = 64; mb <= 8192; ++mb) {
         const int64_t bits = (mb - 1) << 50;
         WirePlan plan{fast | bits};
@@ -168,5 +191,5 @@ int main(int argc, char** argv)
         assert(WirePlan{bits}.valid() && !WirePlan{bits}.agreed());
         assert(!WirePlan{bits | (fast ^ (1LL << 49))}.valid());
     }
-    puts("120 core + 120 fallback routes, traits, math and rejection checks passed");
+    puts("120 core + 60 fallback routes, 23-key traits, bias-1 workers, math and rejection checks passed");
 }

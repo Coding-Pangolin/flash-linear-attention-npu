@@ -30,9 +30,9 @@ class ForwardPlan(unittest.TestCase):
             use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
         self.assertTrue(protocol[2])
         self.assertEqual(boot.rounds, ["gather", "broadcast", "gather"])
-        gather = boot.create(exchange_mode="all_gather_pruned_em")
-        self.assertEqual(gather._shmem.exchange_mode, 4)
-        self.assertFalse(gather._mr_tree)
+        scan = boot.create(exchange_mode="ptp_scan_em")
+        self.assertEqual(scan._shmem.exchange_mode, 2)
+        self.assertFalse(scan._mr_tree)
         self.assertFalse(boot.create(multiroot=False)._mr_tree)
 
     def test_a3_never_scans_a5_markers(self):
@@ -62,7 +62,7 @@ class Memory(unittest.TestCase):
                             "-I", csrc, "-I", csrc / "include", "-I", ROOT / "fla/ops/ascendc/common",
                             ROOT / "tests/kcp_forward_plan.cpp", "-o", path / "plan.so"], check=True)
             host = shmem.HostLibrary(path / "plan.so")
-            for w, source, log in [(4, 48, 40), (8, 80, 48), (16, 144, 56)]:
+            for w, log in [(4, 32), (8, 40), (16, 48)]:
                 for mode in (None, *shmem.KCP_FORWARD_MODES):
                     with patch.object(shmem, "host_library", return_value=None):
                         offline = self.estimate(w, exchange_mode=mode)
@@ -70,8 +70,7 @@ class Memory(unittest.TestCase):
                         native = self.estimate(w, exchange_mode=mode)
                     self.assertEqual(offline, native)
                     code = shmem.KCP_FORWARD_MODES[native["exchange_mode"]]
-                    mb = log if code in (2, 5, 6) else source
-                    self.assertEqual(native["shmem_heap_bytes"], mb << 20)
+                    self.assertEqual(native["shmem_heap_bytes"], log << 20)
                     self.assertEqual(native["multiroot"], code == 6)
 
     def test_budget_transitions_and_coexistence(self):
@@ -79,8 +78,8 @@ class Memory(unittest.TestCase):
         self.assertEqual(self.estimate(t=32768)["workspace_bytes_est"], 1166 << 20)
         self.assertEqual(plan["workspace_bytes_est"], 2302 << 20)
         self.assertEqual(plan["workspace_growth_peak_bytes"], 3468 << 20)
-        self.assertEqual(plan["total_steady_bytes"], (2302 + 48) << 20)
-        self.assertEqual(plan["total_growth_peak_bytes"], (3468 + 48) << 20)
+        self.assertEqual(plan["total_steady_bytes"], (2302 + 40) << 20)
+        self.assertEqual(plan["total_growth_peak_bytes"], (3468 + 40) << 20)
         for cores, k, limit in [(32, 8, None), (22, 2, None), (24, 4, 512)]:
             fixed = (16 << 20) + cores * (448 << 10)
             peak = fixed
@@ -105,7 +104,7 @@ class Memory(unittest.TestCase):
 
     def test_mode_six_without_mr_cannot_stream(self):
         plan = self.estimate(w=4, h=64, t=32768, local_world_size=1, return_intermediate_states=True)
-        self.assertEqual(plan["workspace_bytes_est"], 17 << 20)
+        self.assertEqual(plan["workspace_bytes_est"], 25 << 20)
 
     def test_peak_monotone_across_worker_and_cache_boundaries(self):
         caps = [*range(1, 4097, 32), 4096, 4097, 8192, 16384, 32768, 65536, 131072]
@@ -126,11 +125,11 @@ class Memory(unittest.TestCase):
             with (patch.object(ascendc, "_stable", stable, create=True),
                   patch.dict(os.environ, {"FLA_NPU_STABLE_LIB": str(launcher)}),
                   patch.object(shmem.C, "CDLL") as library):
-                library.return_value.kcp_host_abi_version.return_value = 4
+                library.return_value.kcp_host_abi_version.return_value = 5
                 with self.assertRaisesRegex(RuntimeError, "incompatible KCP Host ABI"):
                     self.estimate()
                 library.assert_called_once_with(str(host.resolve()))
-                library.return_value.kcp_host_abi_version.return_value = 5
+                library.return_value.kcp_host_abi_version.return_value = 6
 
                 def plan(config, result):
                     result._obj.arch = 3510
@@ -144,7 +143,9 @@ class Memory(unittest.TestCase):
 
     def test_invalid_inputs(self):
         for options in (dict(w=1), dict(h=0), dict(h=129), dict(t=0), dict(local_world_size=3),
-                        dict(exchange_mode="invalid"), dict(aic_cores=0), dict(max_cache_mb=10),
+                        dict(exchange_mode="invalid"), dict(exchange_mode="all_gather_em"),
+                        dict(exchange_mode="ptp_direct_em"), dict(exchange_mode="all_gather_pruned_em"),
+                        dict(aic_cores=0), dict(max_cache_mb=10),
                         dict(disable_recompute=True), dict(multiroot=1)):
             with self.assertRaises(ValueError):
                 self.estimate(**options)

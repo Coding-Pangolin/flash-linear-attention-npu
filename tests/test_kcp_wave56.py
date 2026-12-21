@@ -89,7 +89,7 @@ class Wave56ArchD(unittest.TestCase):
         api_cpp = (CSRC / "kcp_shmem/session_api.cpp").read_text()
         fwd_h = (CSRC / "kcp_shmem/forward_host.h").read_text()
         fwd_cpp = (CSRC / "kcp_shmem/forward_host.cpp").read_text()
-        self.assertIn("KCP_HOST_ABI_VERSION = 5", api_h)
+        self.assertIn("KCP_HOST_ABI_VERSION = 6", api_h)
         self.assertNotIn("kcp_host_reset_window", api_h)
         self.assertNotIn("kcp_host_reset_window", api_cpp)
         self.assertNotIn("resetPermitted", api_cpp)
@@ -98,7 +98,7 @@ class Wave56ArchD(unittest.TestCase):
         self.assertFalse(hasattr(shmem, "_switch_reports"))
         self.assertFalse(hasattr(shmem.HostLibrary, "reset_window"))
         fp = shmem._build_fingerprint(NS(get_device_name=lambda _: "A5"), NS(index=0), ("abi", "on"))
-        self.assertEqual(fp[-1], "switch-v5-inline-b2")
+        self.assertEqual(fp[-1], "window-v6-decoupled")
 
     def test_gather_window_v5_alignment_and_zero_heap_delta(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -113,7 +113,7 @@ class Wave56ArchD(unittest.TestCase):
                 check=True,
             )
             host = shmem.HostLibrary(path / "plan.so")
-            self.assertEqual(host._version(), 5)
+            self.assertEqual(host._version(), 6)
             for world in (2, 4, 8, 16, 32, 64, 128):
                 for mode_name, mode_id in shmem.KCP_FORWARD_MODES.items():
                     with patch.object(shmem, "host_library", return_value=None):
@@ -127,17 +127,18 @@ class Wave56ArchD(unittest.TestCase):
                             max_tokens_per_rank=128, exchange_mode=mode_name,
                         )
                     self.assertEqual(offline, native)
-                    log = mode_id in shmem.KCP_LOG_SLOT_MODES
-                    signals = (world - 1).bit_length() if log else world
-                    old_bytes = ((signals + log) * 64 * 131072 + 64 * 65536 + 32 * 262144
-                                 + ((5 if log else 2) * signals + 5) * 32)
-                    old_heap = ((old_bytes - 1) // (2 << 20) + 2) * (2 << 20)
-                    self.assertEqual(native["shmem_heap_bytes"], old_heap)
+                    signals = (world - 1).bit_length()
+                    v5_bytes = ((signals + 1) * 64 * 131072 + 64 * 65536 + 32 * 262144
+                                + (5 * signals + 5) * 32)
+                    v5_heap = ((v5_bytes - 1) // (2 << 20) + 2) * (2 << 20)
+                    self.assertEqual(native["shmem_heap_bytes"], v5_heap - (8 << 20))
                     self.assertEqual(native["shmem_window_bytes"] % 64, 0)
+                    v6_base = ((signals + 1) * 64 * 131072 + 64 * 65536 + 49152
+                               + (5 * signals + 5) * 32)
                     if mode_id == 6 and world == 8:
-                        self.assertEqual(native["shmem_window_bytes"] - old_bytes, 448)
+                        self.assertEqual(native["shmem_window_bytes"] - v6_base, 448)
                     if mode_id == 6 and world == 128:
-                        self.assertEqual(native["shmem_window_bytes"] - old_bytes, 960)
+                        self.assertEqual(native["shmem_window_bytes"] - v6_base, 960)
 
     def test_wire_plan_bit7_and_wave_plan_bit17(self):
         self.assertEqual(shmem._WIRE_SWITCH_RESET, 1 << 7)

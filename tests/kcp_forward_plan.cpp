@@ -43,26 +43,28 @@ extern "C" int kcp_shmem_finalize(uint8_t*) { return 0; }
 int main() {
     KcpHostConfig c{0, 0, 8, 64, 1, 0, 0};
     KcpForwardPlan p{};
-    assert(kcp_host_abi_version() == 5);
+    assert(kcp_host_abi_version() == 6);
     assert(kcp_host_plan_forward(nullptr, &p) == kArgumentError);
     assert(kcp_host_plan_forward(&c, nullptr) == kArgumentError);
     for (auto world : {8U, 16U}) {
         c.world = world;
-        for (unsigned mode = 0; mode <= 6; ++mode) {
+        for (unsigned mode : {0U, 2U, 5U, 6U}) {
             c.exchange_mode = mode;
             assert(kcp_host_plan_forward(&c, &p) == 0);
-            assert(p.arch == 3510 && p.default_exchange_mode == 6 && p.layout_version == 2);
-            assert(p.supported_exchange_mask == 0x7e && p.supported_transport_mask == 0x7f);
+            assert(p.arch == 3510 && p.default_exchange_mode == 6 && p.layout_version == 3);
+            assert(p.supported_exchange_mask == 0x64 && p.supported_transport_mask == 0x7f);
             assert(p.supports_training_caches && p.descriptor_words == 5 + world && p.alignment_bytes == 2 << 20);
             const auto resolved = mode ? mode : 6;
             const auto w = BuildGatherWindow(world, 64, resolved);
+            assert(w.ready - w.latch == kWindowLatchBytes);
             assert(w.barrierA % 64 == 0 && w.barrierB % 64 == 0 && w.switchLatch % 64 == 0 && w.bytes % 64 == 0);
             assert(p.window_bytes == w.bytes);
-            const auto mb = IsLogSlotExchangeMode(resolved) ? (world == 8 ? 48 : 56) : (world == 8 ? 80 : 144);
+            const auto mb = world == 8 ? 40 : 48;
             assert(p.heap_bytes == uint64_t(mb) << 20);
         }
     }
     for (auto bad : {KcpHostConfig{0,0,1,64}, KcpHostConfig{0,0,4,0}, KcpHostConfig{0,0,4,129},
+                     KcpHostConfig{0,0,4,64,0,1}, KcpHostConfig{0,0,4,64,0,3}, KcpHostConfig{0,0,4,64,0,4},
                      KcpHostConfig{0,0,4,64,0,7}, KcpHostConfig{0,0,4,64,7}, KcpHostConfig{0,4,4,64}}) {
         assert(kcp_host_plan_forward(&bad, &p) == kArgumentError);
     }
@@ -80,7 +82,7 @@ int main() {
     uint8_t uid[sizeof(aclshmemx_uniqueid_t)]{};
     assert(kcp_host_plan_forward(&c, &p) == 0);
     assert(kcp_host_create(&c, peers, uid, sizeof(uid), &id) == 0);
-    assert(heap == p.heap_bytes && heap == (40 << 20) && windowBytes == p.window_bytes);
+    assert(heap == p.heap_bytes && heap == (32 << 20) && windowBytes == p.window_bytes);
     KcpHostSubmission submission{};
     auto begin = [&] { return kcp_host_begin(id, c.device, c.stream, &submission); };
     auto submit = [&] {

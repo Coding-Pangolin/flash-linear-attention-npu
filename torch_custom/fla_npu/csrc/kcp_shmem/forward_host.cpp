@@ -69,13 +69,13 @@ const char* PlanForward(NpuArch arch, const KcpHostConfig& c, KcpForwardPlan& pl
     }
     if (arch != NpuArch::DAV_3510) return "unsupported KCP forward architecture";
     if (c.world < 2 || c.world > INT32_MAX || c.rank >= c.world || !c.heads || c.heads > 128 ||
-        c.transport > 6 || c.exchange_mode > kExchangeHierarchicalScan) {
+        c.transport > 6 || (c.exchange_mode != 0 && !IsLogSlotExchangeMode(c.exchange_mode))) {
         return "invalid KCP forward configuration";
     }
     constexpr uint32_t alignment = 2U << 20;
     const auto mode = c.exchange_mode ? c.exchange_mode : kExchangeHierarchicalScan;
     const auto bytes = BuildGatherWindow(c.world, c.heads, mode).bytes;
-    plan = {3510, 2, kExchangeHierarchicalScan, 0x7e, 0x7f, 1, kForwardWindowHeader + c.world,
+    plan = {3510, 3, kExchangeHierarchicalScan, 0x64, 0x7f, 1, kForwardWindowHeader + c.world,
             alignment, bytes, ((bytes + alignment - 1) / alignment + 1) * alignment};
     return nullptr;
 }

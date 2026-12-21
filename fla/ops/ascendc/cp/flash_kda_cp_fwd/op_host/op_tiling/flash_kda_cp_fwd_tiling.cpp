@@ -256,8 +256,7 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
         }
 
     }
-    const bool localDirect = baseExchange == kExchangeDirect && *pre == 0 && *post == 0;
-    const uint32_t control = (baseExchange != kExchangeNone && !localDirect) || normalized.wire.switchReset();
+    const uint32_t control = (baseExchange != kExchangeNone) || normalized.wire.switchReset();
     // Static capabilities are scoped to this platform descriptor and arch.
     // Keep only the last complete, validated snapshot per tiling thread. Never
     // cache unknown (zero) limits or the per-invocation schedule/workspace.
@@ -310,7 +309,7 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
     normalized.reserve = std::max<uint64_t>(platform.GetLibApiWorkSpaceSize(), 16ULL << 20);
     platform.GetCoreMemSize(platform_ascendc::CoreMemType::L2, normalized.l2);
     const uint32_t availCores = cores;
-    const uint32_t workerLimit = std::min(cores, kForwardA5ComputeGroups);
+    const uint32_t workerLimit = std::min(cores, kMaxForwardWorkers);
     const uint32_t maxChunksGlobal = (static_cast<uint32_t>(tokens) + 31U) / 32U;
     uint32_t workers = std::min({workerLimit, static_cast<uint32_t>(heads), availCores});
     // Generalize H < W (TP4/TP8 + CP64/CP128): scale active workers to pSub * H (up to availCores)
@@ -361,14 +360,13 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
     const auto baseExchange = wire.mode();
     const uint32_t workers = td->workers, world = td->ranks, segments = td->segments, heads = td->heads;
     const uint32_t maxChunksGlobal = (td->tokens + 31U) / 32U;
-    const bool local = baseExchange == kExchangeNone ||
-        (baseExchange == kExchangeDirect && !td->preNumRanks && !td->postNumRanks);
+    const bool local = baseExchange == kExchangeNone;
     const bool plainInference = save == SavePolicy::INFER;
     const bool hierarchical = baseExchange == kExchangeHierarchicalScan;
     const bool logSlot = IsLogSlotExchangeMode(baseExchange);
     const bool savedMrPolicy = wire.explicitConfig() && wire.mr() && normalized.tnd && !plainInference;
     const bool guarded = math != 0 || save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H ||
-        (!local && !logSlot) || (hierarchical && (!wire.mr() || wire.twoWave()));
+        (hierarchical && (!wire.mr() || wire.twoWave()));
 #if defined(KCP_SHMEM_REUSE_ZERO_TAIL)
     const bool fast = logSlot;
 #else
@@ -465,12 +463,6 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         IsLogSlotExchangeMode(baseExchange) &&
         (inferPrepareCache || trainPrepareCache || savedStreamCache) &&
         (cacheHeads != 0U);
-    // Gather owns one full summary per source. Only cache a whole incoming segment.
-    // Roots still produce the strided [E | 0] payload in WindowForward.
-    if (!logSlot && !local && !td->relativeScores && segments == 1U && td->preNumRanks > 0U &&
-        cacheHeads == uHeads && td->tokens % 64U == 0U && uHeads % (2U * workers) == 0U) {
-        usePrepareCache = true;
-    }
     const bool peerDirectRelay = fast && (!wire.agreed() || wire.relay()) &&
         IsLogSlotExchangeMode(baseExchange) && baseExchange != kExchangeHierarchicalScan &&
         (td->saveTraining || td->savedChunks == 0 || savedInferStream) &&
@@ -616,10 +608,10 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
             // P0-02/P0-05: 2-Wave is disabled inside rolling batches (mrRollingWidth != 0).
             const bool canMr2Wave = plainInference && (mrBridgeWaveFlag == 0U) && (mrRollingWidth == 0U) && wantTwoWave &&
                 spanAllRanks && (segments == 1) &&
-                uHeads >= 64U && ((uHeads & 1U) == 0U) && numNodes >= 4U &&
+                uHeads >= 2U * workers && ((uHeads & 1U) == 0U) && numNodes >= 4U &&
                 (uHeads / 2U >= effHierLocalWorld) &&
                 (cacheHeads >= uHeads) &&
-                FitsTwoWave(uHeads, effHierLocalWorld, bSlots, logSignals);
+                FitsTwoWave(uHeads, workers, effHierLocalWorld, bSlots, logSignals);
             if (canMr2Wave) {
                 multiRootFlags |= (1U << 18);
             }
@@ -645,16 +637,18 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         return invalid("wire plan", "downstream wave requires a resident cache");
     }
     family = legacyTwo || hier ? ScheduleFamily::COMM_FALLBACK :
-        mr ? ScheduleFamily::MR : fast || local ? ScheduleFamily::FLAT : ScheduleFamily::GENERIC;
+        mr ? ScheduleFamily::MR : ScheduleFamily::FLAT;
     td->scanFlags = (peerDirectRelay ? 1U : 0U) | ((effHierLocalWorld & 0xFFU) << 8U) | multiRootFlags;
     td->wavePlan = (stream ? 1U : 0U) | (half ? 2U : 0U) | (stream && allowLookahead ? 4U : 0U) |
         (hier && allowNode0Stream ? 8U : 0U) | ((mrMaxNodeSpan & 0xFFU) << 8U) | mrBridgeWaveFlag |
         (wire.switchReset() ? kFlagSwitchReset : 0U);
-    const bool runtime = family == ScheduleFamily::COMM_FALLBACK || family == ScheduleFamily::GENERIC;
+    const bool runtime = family == ScheduleFamily::COMM_FALLBACK;
     const auto repair = (runtime || math || save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H)
         ? uint64_t{workers} * kRepairWorkerBytes : 0ULL;
-    td->systemWorkspace = (repair || usePrepareCache) ? a5MixWorkspaceReserve : 0ULL;
-    workspace[0] = td->systemWorkspace + recurrence + repair +
+    const uint64_t fallbackScratch = (!usePrepareCache && !td->relativeScores)
+        ? uint64_t{workers} * kPrefixWorker : 0ULL;
+    td->systemWorkspace = (repair || usePrepareCache || recurrence || fallbackScratch) ? a5MixWorkspaceReserve : 0ULL;
+    workspace[0] = td->systemWorkspace + recurrence + repair + fallbackScratch +
         (usePrepareCache ? prepareCacheBytes + uint64_t{workers} * kTailScratchPerWorkerBytes : 0ULL);
     if (workspace[0] > maxTotalWorkspaceBytes) return invalid("workspace", "plan exceeds cache budget");
     return ge::GRAPH_SUCCESS;

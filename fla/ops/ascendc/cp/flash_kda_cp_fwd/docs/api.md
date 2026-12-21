@@ -166,22 +166,18 @@ window size.
 
 | Value | Strategy | Window and exchange |
 | --- | --- | --- |
-| 1 | `all_gather_em` | Source-indexed window, full READY/FREE exchange and all active summaries sent to all peers |
-| 2 | `ptp_scan_em` | Round-indexed window and doubling scan |
-| 3 | `ptp_direct_em` | Comparison mode with payload and READY/FREE only on dependency edges |
-| 4 | `all_gather_pruned_em` | Source-indexed window, payload only on dependency edges and full READY/FREE exchange |
+| 2 | `ptp_scan_em` | Round-indexed log-slot window and doubling scan |
 | 5 | `intra_direct_relay` | Log slots with intra-node relay |
 | 6 | `hierarchical_scan` (default) | Log slots with topology-aware hierarchical or multiroot scan |
 
 A batch without a cross-rank dependency uses `0=NONE`. The Host session
-generates `epoch` independently of the batch. The source-indexed paths use
-the same ACLNN signature and support the existing forward cache policies.
+generates `epoch` independently of the batch. All supported strategies share
+the unified log-slot SHMEM window layout and forward cache policies.
 
-The session reserves fixed-size worker scratch based on head capacity,
-with up to 32 groups at 256 KiB each. A5 schedules up to 32 groups over
-the available AICs. When all groups have head work, one group's two
-AIVs handle communication before returning to their local forward work.
-The scratch size is independent of the token count.
+The SHMEM window reserves a fixed 48 KiB core-independent `window.latch` area
+(`16 KiB` latch + `32 KiB` optional stage trace). A5 dynamically schedules up to
+64 compute groups (`min(aic_cores, 64)`) over the available AICs, while uncached
+fallback worker scratch lives in the CANN User Workspace.
 
 Transport choices are `auto`, `mte`, `udma`, `rdma`, `mte-roce`, `sdma`,
 `mte-udma` and `mte-sdma`. Auto selects MTE only when every host has a

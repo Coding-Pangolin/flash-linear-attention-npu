@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-enum { KCP_HOST_ABI_VERSION = 5 };
+enum { KCP_HOST_ABI_VERSION = 6 };
 
 typedef struct {
     int32_t device;

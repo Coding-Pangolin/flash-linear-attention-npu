@@ -100,7 +100,7 @@ aclnnStatus aclnnFlashKdaCpFwdGetWorkspaceSize(
         const auto reason = "epoch=" + std::to_string(epoch) + ", partitionLayout=" +
             std::to_string(partitionLayout) + ", frontNumSeqs=" + std::to_string(frontNumSeqs) +
             ", exchangeMode=" + std::to_string(exchangeMode) +
-            "; expected positive INT32 epoch, contiguous partition (0, 0) and exchangeMode in [0, 6]";
+            "; expected positive INT32 epoch, contiguous partition (0, 0) and exchangeMode in {0, 2, 5, 6}";
         OP_LOGE_FOR_INVALID_ARGUMENT_WITH_REASON(kOpName, "CP attributes", reason);
         return ACLNN_ERR_PARAM_INVALID;
     }

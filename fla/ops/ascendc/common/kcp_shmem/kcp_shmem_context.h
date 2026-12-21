@@ -11,10 +11,7 @@ constexpr uint32_t kLine = 32;
 constexpr uint32_t kBarrierStride = 2U * kLine;
 enum ExchangeMode : uint32_t {
     kExchangeNone = 0,
-    kExchangeAllGather = 1,
     kExchangeScan = 2,
-    kExchangeDirect = 3,
-    kExchangeGatherPruned = 4,
     kExchangeIntraDirectRelay = 5,
     kExchangeHierarchicalScan = 6,
 };

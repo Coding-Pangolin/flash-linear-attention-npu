@@ -78,8 +78,8 @@ class Wave47(unittest.TestCase):
         rows = []
         for env in ({}, REMOVED):
             with patch.dict(os.environ, env):
-                default = self.session(exchange_mode="all_gather_pruned_em", multiroot=False)
-                self.assertEqual((default.topology_info["transport"], default._shmem.exchange_mode), (1, 4))
+                default = self.session(exchange_mode="ptp_scan_em", multiroot=False)
+                self.assertEqual((default.topology_info["transport"], default._shmem.exchange_mode), (1, 2))
                 self.assertTrue(default._auto_cache and default._mr_stageb_prune)
                 self.assertFalse(default._mr_tree or default._mr_radix4 or default._mr_force or
                                  default._mr_2wave or default._mr_dual_chassis_bridge or default._shmem.force_fast)

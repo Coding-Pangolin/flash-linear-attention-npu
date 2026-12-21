@@ -1751,7 +1751,7 @@ template<uint32_t id, bool gate_f32, bool beta_f32, bool varlen, bool tail, bool
 		}
 		if constexpr (ComputeQ && !FoldQueryScale) {
 			if constexpr (!Policy::kGuard) {
-				if (prepare_cache_.qHat != nullptr && valid_rows != 0) {
+				if ((prepare_cache_.qHat != nullptr || prepare_cache_.betaEff != nullptr) && valid_rows != 0) {
 					StorePrepareCache(row_base, valid_rows, q_ub[id], k_ub[id], q_sq_sum2, k_sq_sum2, beta_ub);
 				}
 			} else if (has_prepare_cache_ && valid_rows != 0) {
@@ -3967,23 +3967,31 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 	__aicore__ inline void WindowForward<T, IsVarlen, HasTail, FoldQueryScale, Policy>::BindPrepareCache(const Chunk32PrepareCache& cache, uint32_t head)
 	{
 		const uint64_t offset = static_cast<uint64_t>(head) * total_tokens + task_tokens;
-		const uint64_t normalizedOffset = offset * key_dim * sizeof(T);
 		const uint64_t scalarOffset = offset * sizeof(float);
+		const bool qkLeader = (head % qk_group) == 0U;
+		const uint64_t qkOffset = static_cast<uint64_t>(head / qk_group) * total_tokens + task_tokens;
+		const uint64_t qkNormalizedOffset = qkOffset * key_dim * sizeof(T);
+		const uint64_t qkScalarOffset = qkOffset * sizeof(float);
 		if constexpr (!Policy::kGuard) {
-			// The default training ABI supplies all five outputs together.
-			prepare_cache_ = cache;
-			if (cache.qHat == nullptr) {
+			// The default training ABI supplies all five outputs together; only the
+			// group leader owns q/k normalized caches while every head owns betaEff.
+			prepare_cache_ = {};
+			if (cache.qHat == nullptr && cache.betaEff == nullptr) {
 				return;
 			}
-			prepare_cache_ = {cache.qHat + normalizedOffset, cache.kHat + normalizedOffset,
-			                  cache.qRstd + scalarOffset, cache.kRstd + scalarOffset, cache.betaEff + scalarOffset};
+			prepare_cache_ = {
+				(qkLeader && cache.qHat) ? cache.qHat + qkNormalizedOffset : nullptr,
+				(qkLeader && cache.kHat) ? cache.kHat + qkNormalizedOffset : nullptr,
+				(qkLeader && cache.qRstd) ? cache.qRstd + qkScalarOffset : nullptr,
+				(qkLeader && cache.kRstd) ? cache.kRstd + qkScalarOffset : nullptr,
+				cache.betaEff ? cache.betaEff + scalarOffset : nullptr};
 		} else {
 			prepare_cache_ = {
-				Normalize() && cache.qHat ? cache.qHat + normalizedOffset : nullptr,
-				Normalize() && cache.kHat ? cache.kHat + normalizedOffset : nullptr,
-				Normalize() && cache.qRstd ? cache.qRstd + scalarOffset : nullptr,
-				Normalize() && cache.kRstd ? cache.kRstd + scalarOffset : nullptr,
-				ActivateBeta() && cache.betaEff ? cache.betaEff + scalarOffset : nullptr};
+				(qkLeader && Normalize() && cache.qHat) ? cache.qHat + qkNormalizedOffset : nullptr,
+				(qkLeader && Normalize() && cache.kHat) ? cache.kHat + qkNormalizedOffset : nullptr,
+				(qkLeader && Normalize() && cache.qRstd) ? cache.qRstd + qkScalarOffset : nullptr,
+				(qkLeader && Normalize() && cache.kRstd) ? cache.kRstd + qkScalarOffset : nullptr,
+				(ActivateBeta() && cache.betaEff) ? cache.betaEff + scalarOffset : nullptr};
 			has_prepare_cache_ = prepare_cache_.qHat || prepare_cache_.kHat || prepare_cache_.qRstd ||
 			                     prepare_cache_.kRstd || prepare_cache_.betaEff;
 		}
@@ -4011,24 +4019,31 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 		AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(event);
 		AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(event);
 		if constexpr (!Policy::kGuard) {
-			AscendC::GlobalTensor<T> qHat, kHat;
-			qHat.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(prepare_cache_.qHat) + row * key_dim);
-			kHat.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(prepare_cache_.kHat) + row * key_dim);
-			qHat.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
-			kHat.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
-			AscendC::DataCopy(qHat, Ub(KdaAddrV(q)).template ReinterpretCast<T>(), rows * key_dim);
-			AscendC::DataCopy(kHat, Ub(KdaAddrV(k)).template ReinterpretCast<T>(), rows * key_dim);
-			AscendC::GlobalTensor<float> qInv, kInv, betaEff;
-			qInv.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.qRstd) + row);
-			kInv.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.kRstd) + row);
-			betaEff.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.betaEff) + row);
-			qInv.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
-			kInv.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
-			betaEff.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
 			const AscendC::DataCopyExtParams copy{1, static_cast<uint32_t>(rows * sizeof(float)), 0, 0, 0};
-			AscendC::DataCopyPad(qInv, Ub(KdaAddrV(qRstd)).template ReinterpretCast<float>(), copy);
-			AscendC::DataCopyPad(kInv, Ub(KdaAddrV(kRstd)).template ReinterpretCast<float>(), copy);
-			AscendC::DataCopyPad(betaEff, Ub(KdaAddrV(beta)).template ReinterpretCast<float>(), copy);
+			if (prepare_cache_.qHat != nullptr) {
+				AscendC::GlobalTensor<T> qHat, kHat;
+				qHat.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(prepare_cache_.qHat) + row * key_dim);
+				kHat.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(prepare_cache_.kHat) + row * key_dim);
+				qHat.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+				kHat.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+				AscendC::DataCopy(qHat, Ub(KdaAddrV(q)).template ReinterpretCast<T>(), rows * key_dim);
+				AscendC::DataCopy(kHat, Ub(KdaAddrV(k)).template ReinterpretCast<T>(), rows * key_dim);
+				AscendC::GlobalTensor<float> qInv, kInv, betaEff;
+				qInv.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.qRstd) + row);
+				kInv.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.kRstd) + row);
+				betaEff.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.betaEff) + row);
+				qInv.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+				kInv.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+				betaEff.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+				AscendC::DataCopyPad(qInv, Ub(KdaAddrV(qRstd)).template ReinterpretCast<float>(), copy);
+				AscendC::DataCopyPad(kInv, Ub(KdaAddrV(kRstd)).template ReinterpretCast<float>(), copy);
+				AscendC::DataCopyPad(betaEff, Ub(KdaAddrV(beta)).template ReinterpretCast<float>(), copy);
+			} else if (prepare_cache_.betaEff != nullptr) {
+				AscendC::GlobalTensor<float> betaEff;
+				betaEff.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(prepare_cache_.betaEff) + row);
+				betaEff.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+				AscendC::DataCopyPad(betaEff, Ub(KdaAddrV(beta)).template ReinterpretCast<float>(), copy);
+			}
 		} else {
 			const auto& dst = prepare_cache_;
 			if (Normalize()) {

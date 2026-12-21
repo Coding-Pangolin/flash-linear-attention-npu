@@ -184,6 +184,7 @@ struct Schedule {
     float queryScale = 0.0f;
     uint32_t cacheChunks = 0;
     uint32_t cacheHeads = 0;
+    uint32_t qkGroup = 1;
 };
 
 __aicore__ inline GM_ADDR DecaySlot(GM_ADDR scratch, uint32_t pair, uint32_t lane)
@@ -1730,7 +1731,7 @@ __aicore__ inline void Run(const Inputs& input, const Schedule& schedule)
     // Alias those unused views to valid tensors with the expected dimensions.
     original.template Init<CacheOnly, true>(0, 0, gateScale.u, input.alpha, input.gate, (SaveCache || (Policy::kGuard && !schedule.math.norm)) ? input.query : input.key, input.key,
                   input.value, input.beta, input.bias, input.value, input.value, nullptr, nullptr, 0, 0,
-                  schedule.tokens, 1, schedule.tasks, schedule.heads, schedule.groups,
+                  schedule.tokens, schedule.qkGroup, schedule.tasks, schedule.heads, schedule.groups,
                   2, reinterpret_cast<uint64_t>(schedule.offsets), epsilon.u, schedule.gateFlags);
     if constexpr (SaveCache || Policy::kGuard) {
         original.queryScale = schedule.queryScale;

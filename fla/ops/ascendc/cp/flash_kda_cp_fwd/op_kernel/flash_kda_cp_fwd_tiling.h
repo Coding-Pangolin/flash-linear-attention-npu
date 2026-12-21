@@ -51,4 +51,5 @@ struct FlashKdaCpFwdTiling {
     uint32_t prepareCacheHeads;
     uint32_t wavePlan;
     uint64_t globalSeqStart;
+    uint32_t qkGroup;
 };

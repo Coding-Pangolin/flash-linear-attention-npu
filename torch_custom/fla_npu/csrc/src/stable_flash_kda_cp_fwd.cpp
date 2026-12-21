@@ -143,26 +143,35 @@ NamedKcpForward run_kcp_fwd(
     bool save_training, bool disable_recompute, int64_t saved_chunks)
 {
     const auto shape = kcp::meta_of(q);
+    const auto vShape = kcp::meta_of(v);
     static const bool abiChecked = [] { check_kcp_named_forward_abi(); return true; }();
     (void)abiChecked;
     KcpSubmission submission(session_id, shape.device_index, stream);
     const auto& plan = submission.view;
     const auto& context = plan;
     static constexpr const char* layouts[] = {"BNSD", "BSND", "TND", "NTD"};
-    if (shape.device_type != aoti_torch_device_type_privateuse1() || layout < 0 || layout > 3) {
+    if (shape.device_type != aoti_torch_device_type_privateuse1() ||
+        vShape.device_type != shape.device_type || vShape.device_index != shape.device_index ||
+        layout < 0 || layout > 3) {
         throw std::invalid_argument("KCP SHMEM forward must match its open session and input layout");
     }
     const bool packed = layout >= 2;
     const bool tokenMajor = layout == 1 || layout == 2;
-    if (shape.ndim != (packed ? 3 : 4) || (!packed && shape.sizes[0] != 1)) {
-        throw std::invalid_argument("KCP SHMEM forward Q has the wrong rank for its input layout");
+    const int expectedRank = packed ? 3 : 4;
+    if (shape.ndim != expectedRank || vShape.ndim != expectedRank ||
+        (!packed && (shape.sizes[0] != 1 || vShape.sizes[0] != 1))) {
+        throw std::invalid_argument("KCP SHMEM forward Q/V have the wrong rank for their input layout");
     }
     const int firstAxis = packed ? 0 : 1;
-    const auto heads = shape.sizes[firstAxis + tokenMajor];
-    const auto tokens = shape.sizes[firstAxis + !tokenMajor];
-    if (heads < 1 || heads > plan.heads || tokens < 1 || tokens > std::numeric_limits<int32_t>::max() ||
-        shape.sizes.back() != 128) {
-        throw std::invalid_argument("KCP SHMEM forward Q exceeds the session head or token limits");
+    const auto qkHeads = shape.sizes[firstAxis + tokenMajor];
+    const auto qTokens = shape.sizes[firstAxis + !tokenMajor];
+    const auto heads = vShape.sizes[firstAxis + tokenMajor];
+    const auto tokens = vShape.sizes[firstAxis + !tokenMajor];
+    if (heads < 1 || heads > plan.heads || heads > 128 ||
+        qkHeads < 1 || qkHeads > heads || (heads % qkHeads) != 0 ||
+        tokens < 1 || tokens > std::numeric_limits<int32_t>::max() || qTokens != tokens ||
+        shape.sizes.back() != 128 || vShape.sizes.back() != 128) {
+        throw std::invalid_argument("KCP SHMEM forward Q/V exceed session limits or violate GVA head ratio (HV % H == 0)");
     }
     const auto boundaries = kcp::meta_of(local_cu_seqlens);
     if (boundaries.ndim != 1 || boundaries.sizes[0] < 2 ||
@@ -239,10 +248,10 @@ NamedKcpForward run_kcp_fwd(
         aqk = kcp::allocate_sizes({1, heads, tokens, 32}, mathType, shape);
         akk = kcp::allocate_sizes({1, heads, tokens, 32}, mathType, shape);
         if (use_qk_l2norm_in_kernel) {
-            qHat = kcp::allocate_sizes({1, heads, tokens, 128}, mathType, shape);
-            kHat = kcp::allocate_sizes({1, heads, tokens, 128}, mathType, shape);
-            qRstd = kcp::allocate_sizes({1, heads, tokens}, floatType, shape);
-            kRstd = kcp::allocate_sizes({1, heads, tokens}, floatType, shape);
+            qHat = kcp::allocate_sizes({1, qkHeads, tokens, 128}, mathType, shape);
+            kHat = kcp::allocate_sizes({1, qkHeads, tokens, 128}, mathType, shape);
+            qRstd = kcp::allocate_sizes({1, qkHeads, tokens}, floatType, shape);
+            kRstd = kcp::allocate_sizes({1, qkHeads, tokens}, floatType, shape);
         }
         if (use_beta_sigmoid_in_kernel) {
             betaEff = kcp::allocate_sizes({1, heads, tokens}, floatType, shape);

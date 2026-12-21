@@ -91,7 +91,7 @@ __aicore__ inline void BindGatherForwardVector(
     }
     forward.Init(windows, 0, bound.bits, p.alpha, p.gate, p.q, p.k, p.v, p.beta,
                  p.bias, p.output, p.output, nullptr, p.finalState, 0, p.saveFinal, p.tokens,
-                 1, p.heads * p.segments, p.heads, p.workers, 2,
+                 p.qkGroup, p.heads * p.segments, p.heads, p.workers, 2,
                  reinterpret_cast<uint64_t>(p.offsets), eps.bits, p.gateFlags);
     forward.SetStateVFirst(p.stateVFirst);
     forward.queryScale = p.queryScale;
@@ -110,7 +110,7 @@ __aicore__ inline void BindGatherForwardVectorSlice(
     }
     forward.Init(windows, 0, bound.bits, p.alpha, p.gate, p.q, p.k, p.v, p.beta,
                  p.bias, p.output, p.output, nullptr, p.finalState, 0, saveFinal, p.tokens,
-                 1, p.heads * p.segments, p.heads, p.workers, 2,
+                 p.qkGroup, p.heads * p.segments, p.heads, p.workers, 2,
                  reinterpret_cast<uint64_t>(p.offsets), eps.bits, p.gateFlags);
     forward.SetStateVFirst(p.stateVFirst);
     forward.queryScale = p.queryScale;
@@ -1949,6 +1949,7 @@ private:
         const uint32_t endTask = segment * p_.heads + (headEnd != 0U ? headEnd : p_.heads);
         KcpSummary32::Schedule schedule{p_.tokens, p_.heads, endTask, p_.workers, p_.offsets};
         schedule.firstTask = first;
+        schedule.qkGroup = p_.qkGroup;
         schedule.payloadBase = segment * p_.heads;
         schedule.scratchStride = kPrefixWorker;
         schedule.gateFlags = p_.gateFlags;

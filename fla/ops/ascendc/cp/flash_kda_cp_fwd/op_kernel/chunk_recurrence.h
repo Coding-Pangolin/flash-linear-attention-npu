@@ -21,9 +21,10 @@ __aicore__ inline void RunChunkRecurrence(const GatherForward& p, GM_ADDR worksp
         const auto* caches = Forward && p.caches.h0 != nullptr ? &p.caches : nullptr;
         const Input raw{p.q, p.k, p.gate, p.beta, p.alpha, p.bias,
                         p.gateFlags, p.inputStrides, p.lowerBound, p.useGateInKernel,
-                        p.relativeScores, p.useQkL2Norm, p.useBetaSigmoid, caches};
+                        p.relativeScores, p.useQkL2Norm, p.useBetaSigmoid, caches, p.qkGroup};
         RecurrenceLayout layout{p.tokens, p.heads, Forward ? 0U : first, p.inputStrides, p.stateVFirst};
         layout.relativeScores = p.relativeScores;
+        layout.qkGroup = p.qkGroup;
         // Both the local forward and the outgoing [E|M] summary begin at
         // this seed. Continuation summaries remain [0|I] at entry.
         if (initial == nullptr) {

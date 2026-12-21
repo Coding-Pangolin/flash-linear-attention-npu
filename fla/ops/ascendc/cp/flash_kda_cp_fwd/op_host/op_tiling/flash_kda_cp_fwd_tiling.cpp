@@ -92,13 +92,14 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
         return ge::GRAPH_FAILED;
     };
     const auto* q = context->GetInputShape(1);
+    const auto* v = context->GetInputShape(3);
     const auto* gate = context->GetInputDesc(4);
     const auto* beta = context->GetInputDesc(5);
     const auto* bounds = context->GetInputShape(8);
     const auto* comm = context->GetInputShape(0);
     const auto* attrs = context->GetAttrs();
     auto* td = context->GetTilingData<FlashKdaCpFwdTiling>();
-    if (!q || !gate || !beta || !bounds || !comm || !attrs || !td ||
+    if (!q || !v || !gate || !beta || !bounds || !comm || !attrs || !td ||
         bounds->GetStorageShape().GetDimNum() != 1 || comm->GetOriginShape().GetDimNum() != 1) {
         return invalid("input descriptors", "missing required descriptor or invalid boundary rank; expected rank-1 commContext and localCuSeqlens");
     }
@@ -145,29 +146,46 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
     const size_t headAxis = (packed ? 0 : 1) + (tokenMajor ? 1 : 0);
     const size_t tokenAxis = (packed ? 0 : 1) + (tokenMajor ? 0 : 1);
     const auto& qShape = q->GetOriginShape();
-    if (qShape.GetDimNum() != (packed ? 3 : 4)) {
-        return invalid("q rank", "received " + std::to_string(qShape.GetDimNum()) +
-            "; expected " + std::to_string(packed ? 3 : 4) + " for this layout");
+    const auto& vShape = v->GetOriginShape();
+    const size_t expectedRank = packed ? 3 : 4;
+    if (qShape.GetDimNum() != expectedRank || vShape.GetDimNum() != expectedRank) {
+        return invalid("q/v rank", "received q=" + std::to_string(qShape.GetDimNum()) +
+            ", v=" + std::to_string(vShape.GetDimNum()) +
+            "; expected " + std::to_string(expectedRank) + " for this layout");
     }
-    const int64_t heads = qShape.GetDim(headAxis);
-    const int64_t tokens = qShape.GetDim(tokenAxis);
+    const int64_t qkHeads = qShape.GetDim(headAxis);
+    const int64_t heads = vShape.GetDim(headAxis);
+    const int64_t tokens = vShape.GetDim(tokenAxis);
     const int64_t segments = bounds->GetStorageShape().GetDim(0) - 1;
-    if (heads < 1 || heads > 128 || segments < 1 || segments > tokens ||
+    if (heads < 1 || heads > 128 || qkHeads < 1 || qkHeads > heads || (heads % qkHeads) != 0 ||
+        segments < 1 || segments > tokens ||
         tokens > std::numeric_limits<int32_t>::max() ||
         segments > std::numeric_limits<uint32_t>::max() / heads) {
-        return invalid("local geometry", "heads=" + std::to_string(heads) + ", tokens=" +
+        return invalid("local geometry", "qkHeads=" + std::to_string(qkHeads) +
+            ", heads=" + std::to_string(heads) + ", tokens=" +
             std::to_string(tokens) + ", segments=" + std::to_string(segments) +
-            "; expected 1..128 heads, 1..tokens segments and INT32 token count");
+            "; expected 1 <= qkHeads <= heads <= 128 with heads % qkHeads == 0, 1..tokens segments and INT32 token count");
     }
+    const int64_t qkFirst = tokenMajor ? tokens : qkHeads;
+    const int64_t qkSecond = tokenMajor ? qkHeads : tokens;
     const int64_t first = tokenMajor ? tokens : heads;
     const int64_t second = tokenMajor ? heads : tokens;
-    for (size_t input = 1; input <= 4; ++input) {
+    for (size_t input = 1; input <= 2; ++input) {
+        const auto* shape = context->GetInputShape(input);
+        if (!(packed ? Matches(shape, {qkFirst, qkSecond, 128}, true) :
+                        Matches(shape, {1, qkFirst, qkSecond, 128}, true))) {
+            return invalid("q/k shape", "input index=" + std::to_string(input) +
+                "; expected matching layout with " + std::to_string(qkHeads) +
+                " query/key heads, " + std::to_string(tokens) + " tokens and width 128");
+        }
+    }
+    for (size_t input = 3; input <= 4; ++input) {
         const auto* shape = context->GetInputShape(input);
         if (!(packed ? Matches(shape, {first, second, 128}, true) :
                         Matches(shape, {1, first, second, 128}, true))) {
-            return invalid("q/k/v/gate shape", "input index=" + std::to_string(input) +
+            return invalid("v/gate shape", "input index=" + std::to_string(input) +
                 "; expected matching layout with " + std::to_string(heads) +
-                " heads, " + std::to_string(tokens) + " tokens and width 128");
+                " value heads, " + std::to_string(tokens) + " tokens and width 128");
         }
     }
 
@@ -209,10 +227,10 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
         if (!Matches(context->GetOutputShape(2), {initial ? segments : 1, heads, 128, 128}) ||
             !Matches(context->GetOutputShape(3), {1, heads, tokens, 32}) ||
             !Matches(context->GetOutputShape(4), {1, heads, tokens, 32}) ||
-            (*useQkL2Norm && (!Matches(context->GetOutputShape(11), {1, heads, tokens, 128}) ||
-                             !Matches(context->GetOutputShape(12), {1, heads, tokens, 128}) ||
-                             !Matches(context->GetOutputShape(13), {1, heads, tokens}) ||
-                             !Matches(context->GetOutputShape(14), {1, heads, tokens}))) ||
+            (*useQkL2Norm && (!Matches(context->GetOutputShape(11), {1, qkHeads, tokens, 128}) ||
+                             !Matches(context->GetOutputShape(12), {1, qkHeads, tokens, 128}) ||
+                             !Matches(context->GetOutputShape(13), {1, qkHeads, tokens}) ||
+                             !Matches(context->GetOutputShape(14), {1, qkHeads, tokens}))) ||
             (*useBetaSigmoid && !Matches(context->GetOutputShape(15), {1, heads, tokens}))) {
             return invalid("base caches", "arch=" + std::to_string(static_cast<int>(arch)) +
                 "; expected DAV_3510 and base cache shapes matching the local head and token counts");
@@ -317,7 +335,7 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
            *saveTraining, *disableRecompute,
            static_cast<uint32_t>(*savedChunks), *stateVFirst, false, *useGate,
            *useQkL2Norm, *useBetaSigmoid, alpha != nullptr, initial != nullptr, {}, 0, 0, 0, 0, 0,
-           static_cast<uint64_t>(*globalSeqStart)};
+           static_cast<uint64_t>(*globalSeqStart), static_cast<uint32_t>(heads / qkHeads)};
     for (size_t input = 1; input <= 5; ++input) {
         auto* strides = td->inputStrides[input - 1];
         if (!GatherStrides(context, input, headAxis, tokenAxis, strides)) {

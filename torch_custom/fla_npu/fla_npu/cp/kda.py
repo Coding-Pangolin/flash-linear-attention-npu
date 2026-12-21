@@ -124,26 +124,35 @@ def _validate_fast_inputs(layout_id, device, max_heads, tokens, q, k, v, g, beta
         raise TypeError("A_log and dt_bias must be tensors or None")
 
     q_shape = q.shape
+    v_shape = v.shape
+    head_limit = 128 if max_heads > 128 else max_heads
     if layout_id < 2:  # BNSD (0) or BSND (1)
-        if len(q_shape) != 4 or q_shape[0] != 1 or q_shape[3] != 128:
+        if (len(q_shape) != 4 or len(v_shape) != 4 or q_shape[0] != 1 or v_shape[0] != 1 or
+                q_shape[3] != 128 or v_shape[3] != 128):
             raise ValueError("BNSD/BSND requires rank-4 Q/K/V/g with B=1 and K=V=128")
-        heads = q_shape[1] if layout_id == 0 else q_shape[2]
-        tok = q_shape[2] if layout_id == 0 else q_shape[1]
-        if tok != tokens or not (1 <= heads <= max_heads):
-            raise ValueError("q shape must match the CP batch and session head capacity")
-        if (k.shape != q_shape or v.shape != q_shape or g.shape != q_shape or
-                beta.shape != q_shape[:3]):
-            raise ValueError("q/k/v/g/beta shapes must match")
+        qk_heads = q_shape[1] if layout_id == 0 else q_shape[2]
+        q_tok = q_shape[2] if layout_id == 0 else q_shape[1]
+        heads = v_shape[1] if layout_id == 0 else v_shape[2]
+        tok = v_shape[2] if layout_id == 0 else v_shape[1]
+        if tok != tokens or q_tok != tokens or not (1 <= heads <= head_limit):
+            raise ValueError("v/q shape must match the CP batch and session head capacity (1..min(128, num_heads))")
+        if not (1 <= qk_heads <= heads) or heads % qk_heads != 0:
+            raise ValueError("GVA requires 1 <= H <= HV <= session.num_heads and HV % H == 0")
+        if k.shape != q_shape or g.shape != v_shape or beta.shape != v_shape[:3]:
+            raise ValueError("q/k shapes must match and v/g/beta shapes must match")
     else:  # TND (2) or NTD (3)
-        if len(q_shape) != 3 or q_shape[2] != 128:
+        if len(q_shape) != 3 or len(v_shape) != 3 or q_shape[2] != 128 or v_shape[2] != 128:
             raise ValueError("TND/NTD requires rank-3 Q/K/V/g with K=V=128")
-        heads = q_shape[1] if layout_id == 2 else q_shape[0]
-        tok = q_shape[0] if layout_id == 2 else q_shape[1]
-        if tok != tokens or not (1 <= heads <= max_heads):
-            raise ValueError("q shape must match the CP batch and session head capacity")
-        if (k.shape != q_shape or v.shape != q_shape or g.shape != q_shape or
-                beta.shape != q_shape[:2]):
-            raise ValueError("q/k/v/g/beta shapes must match")
+        qk_heads = q_shape[1] if layout_id == 2 else q_shape[0]
+        q_tok = q_shape[0] if layout_id == 2 else q_shape[1]
+        heads = v_shape[1] if layout_id == 2 else v_shape[0]
+        tok = v_shape[0] if layout_id == 2 else v_shape[1]
+        if tok != tokens or q_tok != tokens or not (1 <= heads <= head_limit):
+            raise ValueError("v/q shape must match the CP batch and session head capacity (1..min(128, num_heads))")
+        if not (1 <= qk_heads <= heads) or heads % qk_heads != 0:
+            raise ValueError("GVA requires 1 <= H <= HV <= session.num_heads and HV % H == 0")
+        if k.shape != q_shape or g.shape != v_shape or beta.shape != v_shape[:2]:
+            raise ValueError("q/k shapes must match and v/g/beta shapes must match")
 
     if not (q.is_contiguous() and k.is_contiguous() and v.is_contiguous() and
             g.is_contiguous() and beta.is_contiguous()):
@@ -366,9 +375,12 @@ def flash_kda_cp(q, k, v, g, beta, *, cp_context, A_log=None, dt_bias=None,
             raw_inputs = (q, k, v, g, beta)
             q, k, v, g, beta = _gather_bnsd_inputs(layout, *raw_inputs)
             layout_id = _LAYOUT_IDS[layout]
-            heads = q.shape[1]
-            if not 1 <= heads <= session.num_heads:
+            qk_heads = q.shape[1]
+            heads = v.shape[1]
+            if not 1 <= heads <= min(128, session.num_heads):
                 raise ValueError("value heads exceed the SHMEM session capacity")
+            if not 1 <= qk_heads <= heads or heads % qk_heads != 0:
+                raise ValueError("GVA requires 1 <= H <= HV <= session.num_heads and HV % H == 0")
             tensors, scale = _prepare_inputs(
                 shmem.device, heads, cp_context.metadata.num_tokens,
                 q, k, v, g, beta, A_log, dt_bias, scale, output_final_state,
@@ -409,7 +421,7 @@ def flash_kda_cp(q, k, v, g, beta, *, cp_context, A_log=None, dt_bias=None,
                          (int(use_qk_l2norm_in_kernel is True) << 6) |
                          (int(use_beta_sigmoid_in_kernel is True) << 7) | (int(initial_state is not None) << 8))
         options = None if error is not None else (float(scale), output_final_state, heads, float(lower_bound),
-                                                  forward_flags | (layout_id << 9))
+                                                  forward_flags | (layout_id << 9) | (((heads // qk_heads) - 1) << 11))
         _agree_forward(shmem.group, options, error, batch_id=cp_context.batch_id,
                        exchange_mode=resolved_exchange, save_policy=save_policy,
                        protocol_id=resolved_protocol)
@@ -433,8 +445,11 @@ def _prepare_inputs(device, heads, tokens, q, k, v, g, beta, A_log, dt_bias, sca
     if (any(not isinstance(value, torch.Tensor) for value in inputs) or
             any(value is not None and not isinstance(value, torch.Tensor) for value in (A_log, dt_bias))):
         raise TypeError("q, k, v, g, beta must be tensors and A_log/dt_bias must be tensors or None")
-    if q.shape != (1, heads, tokens, 128) or str(q.device) != str(device):
-        raise ValueError("q shape and device must match the CP batch")
+    if (v.shape != (1, heads, tokens, 128) or q.ndim != 4 or q.shape[0] != 1 or
+            q.shape[2] != tokens or q.shape[3] != 128 or
+            not (1 <= q.shape[1] <= heads) or heads % q.shape[1] != 0 or
+            str(q.device) != str(device) or str(v.device) != str(device)):
+        raise ValueError("q/v shape and device must match the CP batch and GVA head ratio")
     q, k, v, g, beta = (value.detach() for value in inputs)
     A_log = None if A_log is None else A_log.detach()
     dt_bias = None if dt_bias is None else dt_bias.detach()
@@ -454,13 +469,19 @@ def _forward_input_signature(q, k, v, g, beta, a_log, bias, scale, final, *,
     import torch
     errors = []
     shapes = [tuple(x.shape) for x in (q, k, v, g)]
-    if q.ndim != 4 or any(s != shapes[0] for s in shapes):
-        errors.append("q/k/v/g must have equal BNSD shapes")
-    elif q.shape[0] != 1 or q.shape[-1] != 128 or min(q.shape[1:3]) < 1:
-        errors.append("expected B=1, H,T>0, K=V=128")
-    if tuple(beta.shape) != tuple(q.shape[:-1]):
-        errors.append("beta must be BNS")
-    heads = q.shape[1] if q.ndim == 4 else 0
+    if any(x.ndim != 4 for x in (q, k, v, g)):
+        errors.append("q/k/v/g must be rank-4 BNSD tensors")
+    elif shapes[0] != shapes[1] or shapes[2] != shapes[3]:
+        errors.append("q/k shapes must match and v/g shapes must match")
+    elif (q.shape[0] != 1 or v.shape[0] != 1 or q.shape[2] != v.shape[2] or
+          q.shape[-1] != 128 or v.shape[-1] != 128 or
+          min(q.shape[1:3]) < 1 or v.shape[1] < 1 or v.shape[1] > 128):
+        errors.append("expected B=1, 1<=H<=HV<=128, T>0, K=V=128")
+    elif q.shape[1] > v.shape[1] or v.shape[1] % q.shape[1] != 0:
+        errors.append("HV must be a positive integer multiple of H (HV % H == 0)")
+    if v.ndim != 4 or tuple(beta.shape) != tuple(v.shape[:-1]):
+        errors.append("beta must be BNS matching v")
+    heads = v.shape[1] if v.ndim == 4 else 0
     if a_log is not None and tuple(a_log.shape) != (heads,):
         errors.append("A_log must be [H]")
     if bias is not None and tuple(bias.shape) not in ((heads, 128), (heads * 128,)):

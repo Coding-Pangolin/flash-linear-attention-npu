@@ -69,6 +69,7 @@ struct GatherForward {
     __gm__ const int64_t* rankToPe;
     GatherWindow window;
     uint32_t rank, ranks, firstSource, tokens, segments, heads, workers, epoch, gateFlags, saveFinal;
+    uint32_t qkGroup = 1;
     uint32_t controlWorker;
     uint32_t exchangeMode;
     uint32_t postNumRanks;

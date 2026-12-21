@@ -62,6 +62,7 @@ struct Schedule {
     uint32_t controlGroups = 0;
     uint32_t scratchStride = kScratchBytes;
     uint32_t gateFlags = 3;
+    uint32_t qkGroup = 1;
     float lowerBound = -5.0f;
     const uint64_t (*inputStrides)[3] = nullptr;
     GM_ADDR repair = nullptr;
@@ -547,7 +548,7 @@ __aicore__ inline void Run(const Inputs& input, const Schedule& schedule)
     // Alias those unused views to valid tensors with the expected dimensions.
     original.template Init<true, true>(0, 0, gateScale.u, input.alpha, input.gate, input.query, input.key, input.value,
                   input.beta, input.bias, input.value, input.value, nullptr, nullptr, 0, 0,
-                  schedule.tokens, 1, schedule.tasks, schedule.heads, schedule.groups,
+                  schedule.tokens, schedule.qkGroup, schedule.tasks, schedule.heads, schedule.groups,
                   2, reinterpret_cast<uint64_t>(schedule.offsets), epsilon.u, schedule.gateFlags);
     original.queryScale = schedule.queryScale;
     SetFlag<HardEvent::V_MTE2>(0);

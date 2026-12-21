@@ -107,6 +107,7 @@ __global__ __aicore__ void flash_kda_cp_fwd(
     gather.tokens = td.tokens;
     gather.segments = td.segments;
     gather.heads = td.heads;
+    gather.qkGroup = td.qkGroup ? td.qkGroup : 1U;
     gather.workers = td.workers;
     gather.controlWorker = td.controlWorker;
     gather.epoch = td.epoch;

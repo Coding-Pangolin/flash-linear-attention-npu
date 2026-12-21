@@ -347,6 +347,7 @@ struct RecurrenceLayout {
     bool saveH0 = false;
     bool relativeScores = false;
     const KcpShmem::ForwardCaches* caches = nullptr;
+    uint32_t qkGroup = 1;
 };
 
 template<bool Forward>
@@ -466,14 +467,20 @@ private:
         uint64_t first, uint32_t rows)
     {
         const auto& cache = *layout_.caches;
+        const uint32_t qkGroup = layout_.qkGroup ? layout_.qkGroup : 1U;
+        const uint64_t head = layout_.tokens != 0U ? (first / layout_.tokens) : 0ULL;
+        const uint64_t tokenOffset = layout_.tokens != 0U ? (first % layout_.tokens) : first;
+        const bool qkLeader = (head % qkGroup) == 0U;
+        const uint64_t qkFirst = (head / qkGroup) * layout_.tokens + tokenOffset;
         auto fp = export_.Get<float>();
         for (uint32_t row = 0; row < rows; ++row) {
             const uint64_t token = first + row;
             const uint64_t feature = token * kDim;
             const uint32_t local = row * kDim;
-            if (cache.qHat != nullptr) {
-                ExportRows(cache.qHat, feature, lane.q, local, kDim);
-                ExportRows(cache.kHat, feature, lane.k, local, kDim);
+            if (qkLeader && cache.qHat != nullptr) {
+                const uint64_t qkFeature = (qkFirst + row) * kDim;
+                ExportRows(cache.qHat, qkFeature, lane.q, local, kDim);
+                ExportRows(cache.kHat, qkFeature, lane.k, local, kDim);
             }
             ExportRows(cache.aqk, token * kChunk32, prepared.aqk, row * kChunk32, kChunk32);
             ExportRows(cache.akk, token * kChunk32, prepared.inverse, row * kChunk32, kChunk32);

@@ -119,6 +119,64 @@ __aicore__ inline void FormOperand(const LocalTensor<bfloat16_t>& key, const Loc
     }
 }
 
+// GVA follower heads do not own cache.kHat; normalize raw k locally to avoid cross-core races.
+__aicore__ inline void NormalizeKeys(const LocalTensor<bfloat16_t>& key, const LocalTensor<float>& invBuf,
+                                     uint16_t valid, float eps)
+{
+    auto* rows = reinterpret_cast<__ubuf__ bfloat16_t*>(key.GetPhyAddr());
+    auto* inv = reinterpret_cast<__ubuf__ float*>(invBuf.GetPhyAddr());
+    __VEC_SCOPE__ {
+        using namespace AscendC::MicroAPI;
+        MaskReg all = CreateMask<uint16_t, MaskPattern::ALL>();
+        UnalignReg store;
+        __ubuf__ float* cursor = inv;
+        for (uint16_t i = 0; i < chunk_half_rows; ++i) {
+            RegTensor<bfloat16_t> row;
+            RegTensor<float> e, o;
+            if (i < valid) {
+                DataCopy(row, rows + i * key_dim);
+                Cast<float, bfloat16_t, bf2fZero>(e, row, all);
+                Cast<float, bfloat16_t, bf2fOne>(o, row, all);
+                Mul(e, e, e, all);
+                AscendC::Reg::MulAddDst(e, o, o, all);
+                ReduceSum(e, e, all);
+            } else {
+                Duplicate(e, 0.f);
+            }
+            DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(cursor, e, store, 1);
+        }
+        vstas(store, cursor, 0, POST_UPDATE);
+        LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+        RegTensor<float> x, one;
+        Duplicate(one, 1.f);
+        DataCopy(x, inv);
+        uint32_t count = chunk_half_rows;
+        auto mask = UpdateMask<float>(count);
+        Select(x, x, one, mask);
+        Adds(x, x, eps, all);
+        Sqrt(x, x, all);
+        Div(x, one, x, all);
+        DataCopy(inv, x, all);
+        LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+        for (uint16_t i = 0; i < chunk_half_rows; ++i) {
+            if (i < valid) {
+                RegTensor<bfloat16_t> row, lo, hi;
+                RegTensor<float> ke, ko, rstd;
+                DataCopy(row, rows + i * key_dim);
+                Cast<float, bfloat16_t, bf2fZero>(ke, row, all);
+                Cast<float, bfloat16_t, bf2fOne>(ko, row, all);
+                DataCopy<float, LoadDist::DIST_BRC_B32>(rstd, inv + i);
+                Mul(ke, ke, rstd, all);
+                Mul(ko, ko, rstd, all);
+                Cast<bfloat16_t, float, f2bfZero>(lo, ke, all);
+                Cast<bfloat16_t, float, f2bfOne>(hi, ko, all);
+                Or((RegTensor<uint16_t>&)row, (RegTensor<uint16_t>&)lo, (RegTensor<uint16_t>&)hi, all);
+                DataCopy(rows + i * key_dim, row, all);
+            }
+        }
+    }
+}
+
 // BindTaskVarlenSlice already includes head, packed segment and optional TailSplit start.
 // Only the chunk and half-chunk lane offsets remain in row.
 template<uint32_t Cols, typename Elem, typename Window>
@@ -153,10 +211,10 @@ __aicore__ inline void Run(const Buffers& cache, uint64_t firstToken, uint32_t l
     GlobalTensor<float> gk, betaEff;
     GlobalTensor<bfloat16_t> kHat;
     gk.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cache.gk) + firstToken * key_dim);
-    if (norm) {
-        if (cache.kHat) {
-            kHat.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(cache.kHat) + firstToken * key_dim);
-        }
+    const bool readKHat = norm && window.prepare_cache_.kHat != nullptr;
+    const bool recomputeKHat = norm && !readKHat && cache.kHat != nullptr;
+    if (readKHat) {
+        kHat.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(window.prepare_cache_.kHat));
     }
     if (sigmoid) {
         if (cache.betaEff) {
@@ -164,9 +222,12 @@ __aicore__ inline void Run(const Buffers& cache, uint64_t firstToken, uint32_t l
         }
     }
     constexpr uint32_t rawOffset = 13 * 1024;
+    constexpr uint32_t invOffset = 14 * 1024;
     static_assert(halfElements * 6 + chunk_half_rows * sizeof(float) <= rawOffset);
-    static_assert(rawOffset + chunk_half_rows * sizeof(bfloat16_t) <= 16 * 1024);
+    static_assert(rawOffset + chunk_half_rows * sizeof(bfloat16_t) <= invOffset);
+    static_assert(invOffset + 64 * sizeof(float) <= 16 * 1024);
     const auto rawBeta = Ub(rawOffset).ReinterpretCast<bfloat16_t>();
+    const auto invBuf = Ub(invOffset).ReinterpretCast<float>();
     const bool available = (!norm || cache.kHat) && (!sigmoid || cache.betaEff);
 
     PipeBarrier<PIPE_ALL>();
@@ -178,7 +239,7 @@ __aicore__ inline void Run(const Buffers& cache, uint64_t firstToken, uint32_t l
         CrossCoreWaitFlag<4, PIPE_MTE2>(kFree);
         if (available && valid != 0) {
             DataCopy(gate, gk[static_cast<uint64_t>(row) * key_dim], valid * key_dim);
-            if (norm) {
+            if (readKHat) {
                 DataCopy(key, kHat[static_cast<uint64_t>(row) * key_dim], valid * key_dim);
             } else {
                 LoadRaw<key_dim>(window, key, window.k_gm, 1, row, valid);
@@ -193,6 +254,10 @@ __aicore__ inline void Run(const Buffers& cache, uint64_t firstToken, uint32_t l
             }
         }
         PipeBarrier<PIPE_ALL>();
+        if (available && valid != 0 && recomputeKHat) {
+            NormalizeKeys(key, invBuf, valid, window.epsilon);
+            PipeBarrier<PIPE_V>();
+        }
         if (!sigmoid) {
             if (available && valid && !(window.gate_flags & 2U)) {
                 AscendC::Cast(beta, rawBeta, RoundMode::CAST_NONE, valid);

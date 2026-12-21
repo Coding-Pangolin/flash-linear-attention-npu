@@ -162,13 +162,13 @@ aclnnStatus aclnnFlashKdaCpFwdGetWorkspaceSize(
     }
     if (initialState) {
         const auto& shape = initialState->GetViewShape();
-        const auto& qShape = q->GetViewShape();
+        const auto& vShape = v->GetViewShape();
         const size_t headAxis = (inputLayout < 2 ? 1 : 0) + (inputLayout == 1 || inputLayout == 2);
         if (initialState->GetDataType() != op::DataType::DT_FLOAT || !op::IsContiguous(initialState) ||
             op::IsPrivateFormat(initialState->GetStorageFormat()) || op::IsPrivateFormat(initialState->GetViewFormat()) ||
-            shape.GetDimNum() != 4 || qShape.GetDimNum() <= headAxis ||
+            shape.GetDimNum() != 4 || vShape.GetDimNum() <= headAxis ||
             shape.GetDim(0) < globalSeqStart || shape.GetDim(0) - globalSeqStart < boundsShape.GetDim(0) - 1 ||
-            shape.GetDim(1) != qShape.GetDim(headAxis) || shape.GetDim(2) != 128 || shape.GetDim(3) != 128) {
+            shape.GetDim(1) != vShape.GetDim(headAxis) || shape.GetDim(2) != 128 || shape.GetDim(3) != 128) {
             OP_LOGE_FOR_INVALID_ARGUMENT_WITH_REASON(kOpName, "initialState",
                 "expected contiguous FP32 [global sequences, heads, 128, 128] covering the local segments");
             return ACLNN_ERR_PARAM_INVALID;

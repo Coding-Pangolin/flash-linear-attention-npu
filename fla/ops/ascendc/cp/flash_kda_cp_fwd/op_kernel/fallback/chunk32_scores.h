@@ -82,6 +82,7 @@ struct Input {
     bool useQkL2Norm = true;
     bool useBetaSigmoid = true;
     const KcpShmem::ForwardCaches* caches = nullptr;
+    uint32_t qkGroup = 1;
 };
 
 struct WorkRange {
@@ -421,6 +422,9 @@ __aicore__ inline void RunVector(const Input& input, const WorkRange& work, GM_A
     consumer.Init(pipe);
     for (uint32_t task = work.firstTask + owner; task < work.endTask; task += work.groups) {
         const uint32_t head = task % work.heads, segment = task / work.heads;
+        const uint32_t qkGroup = input.qkGroup ? input.qkGroup : 1U;
+        const uint32_t qkHead = head / qkGroup;
+        const bool qkLeader = (head % qkGroup) == 0U;
         const uint64_t headBase = static_cast<uint64_t>(head) * work.tokens;
         const uint32_t first = offsets[segment], end = offsets[segment + 1];
         const uint32_t pairs = (end - first + kPair - 1) / kPair;
@@ -438,13 +442,16 @@ __aicore__ inline void RunVector(const Input& input, const WorkRange& work, GM_A
                            slot.q, slot.k, slot.g, slot.beta}, Consumer::kForward, input.gateFlags, input.lowerBound,
                            input.useGateInKernel, input.relativeScores ? slot.payload : nullptr,
                            input.useQkL2Norm, input.useBetaSigmoid);
-                if (input.caches != nullptr) {
-                    prep.BindNormalization(input.caches->qRstd, input.caches->kRstd, headBase + token);
+                if (input.caches != nullptr && qkLeader) {
+                    prep.BindNormalization(input.caches->qRstd, input.caches->kRstd,
+                                           static_cast<uint64_t>(qkHead) * work.tokens + token);
+                } else {
+                    prep.BindNormalization(nullptr, nullptr, 0);
                 }
                 using KcpPreprocess::ResolveRows;
                 prep.PrepareRows<true>(
-                    ResolveRows(input.strides, 0, head, token, work.tokens, kDim),
-                    ResolveRows(input.strides, 1, head, token, work.tokens, kDim),
+                    ResolveRows(input.strides, 0, qkHead, token, work.tokens, kDim),
+                    ResolveRows(input.strides, 1, qkHead, token, work.tokens, kDim),
                     ResolveRows(input.strides, 3, head, token, work.tokens, kDim),
                     ResolveRows(input.strides, 4, head, token, work.tokens, 1),
                     0, rows, head, lane, Consumer::kForward);

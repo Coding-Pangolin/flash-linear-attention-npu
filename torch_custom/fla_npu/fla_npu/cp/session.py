@@ -878,14 +878,19 @@ class _ShmemState:
             launch = getattr(packet, "default", packet)
             self.launch = launch
         if actual_heads is None:  # Direct forward, without the model-facing validator.
-            if layout not in (0, 1, 2, 3) or len(q.shape) != (4 if layout < 2 else 3):
-                raise ValueError("Q rank does not match the input layout")
-            if (layout < 2 and q.shape[0] != 1) or q.shape[-1] != 128:
-                raise ValueError("Q requires B=1 and K=128")
+            expected_ndim = 4 if layout < 2 else 3
+            if layout not in (0, 1, 2, 3) or len(q.shape) != expected_ndim or len(v.shape) != expected_ndim:
+                raise ValueError("Q/V rank does not match the input layout")
+            if (layout < 2 and (q.shape[0] != 1 or v.shape[0] != 1)) or q.shape[-1] != 128 or v.shape[-1] != 128:
+                raise ValueError("Q/V require B=1 and K=V=128")
             head_axis = 1 if layout in (0, 2) else (2 if layout == 1 else 0)
-            if q.shape[-2 if layout in (0, 3) else -3] != batch.metadata.num_tokens:
-                raise ValueError("Q tokens must match the CP batch")
-            actual_heads = q.shape[head_axis]
+            tok_axis = -2 if layout in (0, 3) else -3
+            if q.shape[tok_axis] != batch.metadata.num_tokens or v.shape[tok_axis] != batch.metadata.num_tokens:
+                raise ValueError("Q/V tokens must match the CP batch")
+            actual_heads = v.shape[head_axis]
+            qk_heads = q.shape[head_axis]
+            if not (1 <= qk_heads <= actual_heads <= 128) or actual_heads % qk_heads != 0:
+                raise ValueError("GVA requires 1 <= H <= HV <= 128 and HV % H == 0")
         with self._submit_lock:
             if self._poisoned:
                 raise RuntimeError("KCP SHMEM session is poisoned after a prior protocol or collective failure")

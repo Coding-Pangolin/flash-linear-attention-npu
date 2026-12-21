@@ -60,10 +60,11 @@ __aicore__ inline void PrepareScan(const GatherForward& p, Compute& work, uint32
                 const auto* b0 = reinterpret_cast<__gm__ const int32_t*>(p.offsets);
                 const uint32_t len0 = static_cast<uint32_t>(b0[1] - b0[0]);
                 const uint32_t c0 = (len0 + 31U) / 32U;
-                if (p.segments == 1U && p.caches.h0 == nullptr && p.heads <= p.workers &&
+                if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kFlatRecompute) &&
+                    p.heads <= p.workers &&
                     KcpCache32::CanDualStreamSameHead(c0, len0 / 32U) &&
                     KcpCache32::TailSplitGroup(p.heads, p.workers, c0) == 1U) {
-                    work.PrepareHalfSubSummaries(0U);
+                    work.PrepareHalfSubSummaries(0U, p.heads);
                 } else {
                     work.PrepareTailSummaries();
                 }
@@ -88,10 +89,11 @@ __aicore__ inline void PrepareScan(const GatherForward& p, Compute& work, uint32
             if (p.segments == 1U || seg0Len >= 64U) {
                 work.PrepareCacheOnly();
                 const uint32_t c0 = (seg0Len + 31U) / 32U;
-                if (p.segments == 1U && p.caches.h0 == nullptr && p.heads <= p.workers &&
+                if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kFlatRecompute) &&
+                    p.heads <= p.workers &&
                     KcpCache32::CanDualStreamSameHead(c0, seg0Len / 32U) &&
                     KcpCache32::TailSplitGroup(p.heads, p.workers, c0) == 1U) {
-                    work.PrepareHalfSubSummaries(0U);
+                    work.PrepareHalfSubSummaries(0U, p.heads);
                 } else {
                     work.PrepareTailSummaries();
                 }

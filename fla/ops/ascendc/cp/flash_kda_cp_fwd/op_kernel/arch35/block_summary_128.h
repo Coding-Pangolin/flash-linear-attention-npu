@@ -321,8 +321,9 @@ __aicore__ __attribute__((noinline)) void Run(
     MmadParams mmDs32Init{kDim, kWidth, kRows, 0, false, true}; mmDs32Init.disableGemv = true;
 
     const uint32_t waveSpan = waveRange ? (waveHeadEnd - waveHeadBegin) : 0U;
+    const uint32_t halfEnd = (waveHeadEnd > waveHeadBegin) ? waveHeadEnd : p.heads;
     const uint32_t fullIters = halfSubOnly
-        ? ((worker < p.workers && waveHeadBegin + worker < p.heads) ? 1U : 0U)
+        ? ((worker < p.workers && waveHeadBegin + worker < halfEnd) ? 1U : 0U)
         : (waveRange
             ? (worker < waveSpan ? ((waveSpan - 1U - worker) / p.workers + 1U) : 0U)
             : ((!TailSlicesOnly && worker < hBase) ? ((hBase - 1U - worker) / p.workers + 1U) : 0U));
@@ -1035,8 +1036,9 @@ __aicore__ __attribute__((noinline)) void Run(
     KcpCache32::TailSplitChunkRange(chunks, 2U, 0U, hc0, hc1);
 
     const uint32_t waveSpan = waveRange ? (waveHeadEnd - waveHeadBegin) : 0U;
+    const uint32_t halfEnd = (waveHeadEnd > waveHeadBegin) ? waveHeadEnd : p.heads;
     const uint32_t fullIters = halfSubOnly
-        ? ((worker < p.workers && waveHeadBegin + worker < p.heads) ? 1U : 0U)
+        ? ((worker < p.workers && waveHeadBegin + worker < halfEnd) ? 1U : 0U)
         : (waveRange
             ? (worker < waveSpan ? ((waveSpan - 1U - worker) / p.workers + 1U) : 0U)
             : ((!TailSlicesOnly && worker < hBase) ? ((hBase - 1U - worker) / p.workers + 1U) : 0U));

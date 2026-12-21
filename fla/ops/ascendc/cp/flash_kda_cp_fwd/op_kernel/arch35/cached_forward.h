@@ -764,7 +764,7 @@ __aicore__ __attribute__((noinline)) void RunDualStreamDualHead(
     }
 }
 
-template<bool Cube = true>
+template<bool Cube = true, bool SaveRecomputeH0 = false>
 __aicore__ __attribute__((noinline)) void RunDualStreamSameHead(
     const KcpShmem::GatherForward& p, GM_ADDR cacheBase, uint32_t worker,
     [[maybe_unused]] uint32_t lane, uint32_t segment, [[maybe_unused]] bool initial,
@@ -1825,9 +1825,14 @@ __aicore__ inline void RunDualStreamVecCore(
     }
     PipeBarrier<PIPE_ALL>();
     if constexpr (SaveRecomputeH0) {
-        // Save both ND inputs before NZ conversion. WH-A is dead until the first pair.
-        StoreInitStateH0At(p, headA, lane, h0SrcA != nullptr ? kDsDhUbA : kDsHUbA, kDsWhUbA);
-        StoreInitStateH0At(p, headB, lane, h0SrcB != nullptr ? kDsDhUbB : kDsHUbB, kDsWhUbA);
+        // Save ND initial state before NZ conversion. Guard on cBegin == 0 so SameHead
+        // stream B (cBeginB > 0, holding midpoint state) never overwrites h0[head].
+        if (cBeginA == 0U) {
+            StoreInitStateH0At(p, headA, lane, h0SrcA != nullptr ? kDsDhUbA : kDsHUbA, kDsWhUbA);
+        }
+        if (cBeginB == 0U) {
+            StoreInitStateH0At(p, headB, lane, h0SrcB != nullptr ? kDsDhUbB : kDsHUbB, kDsWhUbA);
+        }
     }
     if (h0SrcA != nullptr) {
         ConvertStateNdToNz(kDsHUbA, kDsDhUbA);
@@ -1946,7 +1951,7 @@ __aicore__ inline void RunDualStreamVecCore(
     WaitFlag<HardEvent::V_MTE2>(2); WaitFlag<HardEvent::V_MTE2>(3);
 }
 
-template<bool Cube = false>
+template<bool Cube = false, bool SaveRecomputeH0 = false>
 __aicore__ __attribute__((noinline)) void RunDualStreamSameHead(
     const KcpShmem::GatherForward& p, GM_ADDR cacheBase, uint32_t worker,
     uint32_t lane, uint32_t segment, bool initial, GM_ADDR outgoing = nullptr,
@@ -1981,7 +1986,7 @@ __aicore__ __attribute__((noinline)) void RunDualStreamSameHead(
     GM_ADDR h0SrcB = KcpCache32::TailSubInitStateAddr(
         cacheBase, p.CacheHeads(), p.prepareCacheChunks, p.workers, worker);
 
-    RunDualStreamVecCore(p, cacheBase, head, c0A, h0SrcA, head, c0B, h0SrcB, numDual, lane);
+    RunDualStreamVecCore<false, SaveRecomputeH0>(p, cacheBase, head, c0A, h0SrcA, head, c0B, h0SrcB, numDual, lane);
 
     const uint32_t remB = c0B + numDual * 2U;
     if (remB >= c1B) {

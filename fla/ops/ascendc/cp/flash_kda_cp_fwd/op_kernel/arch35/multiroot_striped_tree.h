@@ -1763,8 +1763,9 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
     const uint32_t seg0Chunks = (seg0Len + 31U) / 32U;
     uint32_t seg0Hc0 = 0U, seg0Hc1 = 0U;
     KcpCache32::TailSplitChunkRange(seg0Chunks, 2U, 0U, seg0Hc0, seg0Hc1);
-    constexpr bool allowSavedMidpoint = !Compute::kSavedMultiRoot;
-    const bool seg0CanSameHead = allowSavedMidpoint && (p.segments == 1U) && (p.caches.h0 == nullptr) &&
+    constexpr bool allowSavedMidpoint = Compute::kAllowMidpoint;
+    const bool seg0CanSameHead = allowSavedMidpoint && (p.segments == 1U) &&
+        (p.caches.h0 == nullptr || Compute::kMergedRecompute) &&
         KcpCache32::CanDualStreamSameHead(seg0Chunks, seg0Len / 32U) &&
         (seg0Hc1 > 0U) && ((seg0Hc1 % 4U) == 0U) && (seg0Hc1 <= ((seg0Len / 32U) & ~1U));
     // Wave 31-A: Prefer deterministic 64+rem split (e.g. H=96 T=8K -> [0,64) DualHead + [64,96) SameHead)
@@ -1831,7 +1832,8 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                 seg0Done = true;
             } else {
                 if (usePrepareCache) {
-                    const bool saveMid = seg0CanSameHead && (batchW <= p.workers);
+                    const bool saveMid = seg0CanSameHead && (batchW <= p.workers) &&
+                        (!Compute::kMergedRecompute || work.CanMergeRecompute(headBegin, headEnd));
                     work.PrepareCacheWave(headBegin, headEnd);
                     work.BlockSummaryWave(sendSlot, headBegin, headEnd, saveMid);
                     seg0CacheReady = true;
@@ -1906,8 +1908,10 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
 
         // Wave 33-B: half summaries cover exactly one head per worker on the terminal rank.
         if constexpr (allowSavedMidpoint) {
-            if (compute && post == 0U && incoming && seg0CacheReady && seg0CanSameHead && batchW == p.workers) {
-                work.PrepareHalfSubSummaries(headBegin);
+            if (compute && post == 0U && incoming && seg0CacheReady && seg0CanSameHead &&
+                batchW > 0U && batchW <= p.workers &&
+                (!Compute::kMergedRecompute || work.CanMergeRecompute(headBegin, headEnd))) {
+                work.PrepareHalfSubSummaries(headBegin, headEnd);
                 seg0MidpointValid = true;
             }
         }

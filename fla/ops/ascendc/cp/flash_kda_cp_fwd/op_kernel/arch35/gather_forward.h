@@ -961,20 +961,24 @@ class ForwardComputeArch35 {
     static constexpr bool AllowTraining = Save::writeTrainingH0;
     static constexpr bool AllowFullCache = Save::writeChunkState;
     static constexpr bool MergedRecompute = SavedMultiRoot && AllowTraining && !AllowFullCache;
+    static constexpr bool FlatRecompute = Schedule::flat && AllowTraining && !AllowFullCache;
 
-    // Keys 13 and 14. A single local segment covers all tokens. Partial waves
-    // and externally seeded roots retain the ordinary saved MR path.
+public:
+    static constexpr bool kPrepareReceiver = false;
+    static constexpr bool kSavedMultiRoot = SavedMultiRoot;
+    static constexpr bool kMergedRecompute = MergedRecompute;
+    static constexpr bool kFlatRecompute = FlatRecompute;
+    static constexpr bool kAllowMidpoint = !SavedMultiRoot || MergedRecompute;
+
+    // Keys 13 and 14. A single local segment covers all tokens and fits in the
+    // rolling head cache; externally seeded roots retain the ordinary saved MR path.
     __aicore__ inline bool CanMergeRecompute(uint32_t headBegin, uint32_t headEnd) const
     {
         const uint32_t width = (headEnd != 0U ? headEnd : p_.heads) - headBegin;
         return p_.segments == 1U && (!p_.hasInitialState || p_.rank != p_.firstSource) &&
             p_.tokens >= 64U && p_.tokens % 64U == 0U && p_.prepareCacheChunks >= p_.tokens / 32U &&
-            width >= 2U * p_.workers && width % (2U * p_.workers) == 0U && p_.CacheHeads() >= width;
+            width > 0U && p_.CacheHeads() >= width;
     }
-
-public:
-    static constexpr bool kPrepareReceiver = false;
-    static constexpr bool kSavedMultiRoot = SavedMultiRoot;
 
     __aicore__ inline ForwardComputeArch35(const GatherForward& p, GM_ADDR workspace, uint32_t worker, uint32_t lane)
         : p_(p), workspace_(workspace), worker_(worker), lane_(lane)
@@ -1101,7 +1105,7 @@ public:
         if constexpr (MergedRecompute) {
             if (CanMergeRecompute(headBegin, headEnd)) {
                 KcpBlockSummary128::Run<kIsCube, false>(
-                    p_, workspace_, p_.Slot(sendSlot), scratch, worker_, lane_, false, headBegin, headEnd, false);
+                    p_, workspace_, p_.Slot(sendSlot), scratch, worker_, lane_, false, headBegin, headEnd, saveHalfMidpoint);
                 return;
             }
         }
@@ -1143,12 +1147,12 @@ public:
         }
     }
 
-    __aicore__ inline void PrepareHalfSubSummaries(uint32_t waveHeadBegin)
+    __aicore__ inline void PrepareHalfSubSummaries(uint32_t waveHeadBegin, uint32_t waveHeadEnd = 0U)
     {
         KCP_TRACE_COMPUTE(p_, kStageSum);
         GM_ADDR scratch = KcpCache32::SummaryScratchAddr(workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
         KcpBlockSummary128::Run<kIsCube, false>(
-            p_, workspace_, nullptr, scratch, worker_, lane_, true, waveHeadBegin);
+            p_, workspace_, nullptr, scratch, worker_, lane_, true, waveHeadBegin, waveHeadEnd);
     }
 
     __aicore__ inline void RunCachedHalfWave(uint32_t segment, bool initial,
@@ -1208,7 +1212,40 @@ public:
         KCP_TRACE_COMPUTE(p_, kStageFwd);
         if constexpr (MergedRecompute) {
             if (segment == 0U && CanMergeRecompute(headBegin, headEnd)) {
-                KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
+                const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
+                const uint32_t segLen = static_cast<uint32_t>(bounds[1] - bounds[0]);
+                const uint32_t chunks = (segLen + 31U) / 32U;
+                const uint32_t waveHeads = ((headEnd != 0U) ? headEnd : p_.heads) - headBegin;
+                if (waveHeads >= 2U * p_.workers && (waveHeads % (2U * p_.workers) == 0U)) {
+                    KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
+                        p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, headBegin, headEnd);
+                    return;
+                }
+                if (midpointValid && initial && waveHeads > 0U && waveHeads <= p_.workers &&
+                    KcpCache32::CanDualStreamSameHead(chunks, segLen / 32U)) {
+                    uint32_t hc0 = 0U, hc1 = 0U;
+                    KcpCache32::TailSplitChunkRange(chunks, 2U, 0U, hc0, hc1);
+                    const uint32_t pairEnd = (segLen / 32U) & ~1U;
+                    if (hc1 > 0U && hc1 <= pairEnd && (hc1 % 4U) == 0U) {
+                        if (worker_ < waveHeads) {
+                            const uint32_t head = headBegin + worker_;
+                            GM_ADDR h0Src = initStateBase != nullptr
+                                ? (initStateBase + static_cast<uint64_t>(head) * kState)
+                                : p_.State(head);
+                            GM_ADDR sub0 = KcpCache32::TailSubSummaryAddr(
+                                workspace_, p_.CacheHeads(), p_.prepareCacheChunks, worker_);
+                            GM_ADDR init1 = KcpCache32::TailSubInitStateAddr(
+                                workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
+                            ApplyAffineToCompactState(p_, worker_, lane_, h0Src, sub0, init1);
+                        }
+                        KcpCachedForward::RunDualStreamSameHead<kIsCube, true>(
+                            p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, headBegin, headEnd);
+                        return;
+                    }
+                }
+                // Merged 64-token single-stream fallback (e.g. T < 256 or workers < waveHeads < 2*workers);
+                // SaveFullCache=false natively consumes merged pairs and saves p_.caches.h0 (cached_forward.h:1515-1545).
+                KcpCachedForward::Run<kIsCube, false, false, false>(
                     p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, headBegin, headEnd);
                 return;
             }
@@ -1341,7 +1378,9 @@ public:
         const uint32_t segLen = static_cast<uint32_t>(bounds[segment + 1] - bounds[segment]);
         const uint32_t chunks = (segLen + 31U) / 32U;
         const uint32_t pSplit = KcpCache32::TailSplitGroup(p_.heads, p_.workers, chunks);
-        if (pSplit <= 1U && segment == 0U && p_.segments == 1U && p_.caches.h0 == nullptr && p_.heads <= p_.workers &&
+        const bool allowDual = (p_.caches.h0 == nullptr) ||
+            (FlatRecompute && p_.caches.h0 != nullptr && (!p_.hasInitialState || p_.rank != p_.firstSource));
+        if (pSplit <= 1U && segment == 0U && p_.segments == 1U && allowDual && p_.heads <= p_.workers &&
             KcpCache32::CanDualStreamSameHead(chunks, segLen / 32U) && initial) {
             if (worker_ < p_.heads) {
                 GM_ADDR h0Src = initStateBase != nullptr
@@ -1353,16 +1392,26 @@ public:
                     workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
                 ApplyAffineToCompactState(p_, worker_, lane_, h0Src, sub0, init1);
             }
-            KcpCachedForward::RunDualStreamSameHead<kIsCube>(
-                p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase);
+            if constexpr (FlatRecompute) {
+                KcpCachedForward::RunDualStreamSameHead<kIsCube, true>(
+                    p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase);
+            } else {
+                KcpCachedForward::RunDualStreamSameHead<kIsCube, false>(
+                    p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase);
+            }
             return;
         }
-        if (pSplit <= 1U && segment == 0U && p_.segments == 1U && p_.caches.h0 == nullptr &&
+        if (pSplit <= 1U && segment == 0U && p_.segments == 1U && allowDual &&
             p_.heads >= 2U * p_.workers && (p_.heads % (2U * p_.workers) == 0U) &&
             (segLen % 64U == 0U) && chunks >= 2U &&
             (p_.CacheHeads() == 0U || p_.CacheHeads() >= p_.heads)) {
-            KcpCachedForward::RunDualStreamDualHead<kIsCube>(
-                p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, 0U, p_.heads);
+            if constexpr (FlatRecompute) {
+                KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
+                    p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, 0U, p_.heads);
+            } else {
+                KcpCachedForward::RunDualStreamDualHead<kIsCube, false>(
+                    p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, 0U, p_.heads);
+            }
             return;
         }
         // W34-A+: both halves must contain whole Block64 pairs. The first three
@@ -1431,7 +1480,10 @@ public:
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
         if constexpr (MergedRecompute) {
-            if (segment == 0U && !p_.hasInitialState && CanMergeRecompute(headBegin, headEnd)) {
+            const uint32_t waveHeads = ((headEnd != 0U) ? headEnd : p_.heads) - headBegin;
+            if (segment == 0U && !p_.hasInitialState &&
+                waveHeads >= 2U * p_.workers && (waveHeads % (2U * p_.workers) == 0U) &&
+                CanMergeRecompute(headBegin, headEnd)) {
                 RunSummaryImpl<true, true, false, true, false>(0, 0, headBegin, headEnd);
                 KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
                     p_, workspace_, worker_, lane_, 0U, false, p_.Slot(sendSlot), nullptr, headBegin, headEnd);

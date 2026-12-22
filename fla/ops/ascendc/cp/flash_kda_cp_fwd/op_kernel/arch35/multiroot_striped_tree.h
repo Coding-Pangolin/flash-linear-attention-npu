@@ -1449,10 +1449,10 @@ __aicore__ inline void MultiRootRunPackedMiddleAndCache(
             if (usePrepareCache && (p.segments == 1U || seg0Len >= 64U)) {
                 work.PrepareCacheOnly();
                 const uint32_t c0 = (seg0Len + 31U) / 32U;
-                if (p.segments == 1U && p.caches.h0 == nullptr && p.heads <= p.workers &&
+                if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kMergedRecompute) && p.heads <= p.workers &&
                     KcpCache32::CanDualStreamSameHead(c0, seg0Len / 32U) &&
                     KcpCache32::TailSplitGroup(p.heads, p.workers, c0) == 1U) {
-                    work.PrepareHalfSubSummaries(0U);
+                    work.PrepareHalfSubSummaries(0U, p.heads);
                 } else {
                     work.PrepareTailSummaries();
                 }
@@ -2376,8 +2376,8 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
     }
 
     const uint32_t agreedBatchHeads = (p.scanFlags >> kScanFlagMrBatchHeadsShift) & kScanFlagMrBatchHeadsMask;
-    if constexpr (Compute::kSavedMultiRoot) {
-        // Use range operations even for a single batch or an uncached rank.
+    if constexpr (Compute::kSavedMultiRoot && !Compute::kMergedRecompute) {
+        // Keys 12 and 15 keep range operations even for a single batch or an uncached rank.
         const uint32_t batchHeads = agreedBatchHeads != 0U ? agreedBatchHeads : p.heads;
         RunMultiRootChunked<Cube>(p, work, worker, lane, K, kBits, N, useRadix4, bSlots, batchHeads);
         return;

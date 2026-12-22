@@ -553,7 +553,9 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
                 const bool dualRoot = save == SavePolicy::RECOMPUTE && !td->hasInitialState &&
                     td->tokens >= 64U && td->tokens % 64U == 0U && agreedBatchHeads >= 2U * workers &&
                     agreedBatchHeads % (2U * workers) == 0U;
-                const bool cacheRoot = (td->savedChunks > 0 || dualRoot) &&
+                const bool tailSplitRoot = save == SavePolicy::RECOMPUTE && !td->hasInitialState &&
+                    agreedBatchHeads == uHeads && hasTailSplit;
+                const bool cacheRoot = (td->savedChunks > 0 || dualRoot || tailSplitRoot) &&
                     td->preNumRanks == 0 && td->postNumRanks > 0 && segments == 1;
                 usePrepareCache = localFit && (td->preNumRanks > 0 || cacheRoot);
                 cacheHeads = usePrepareCache ? agreedBatchHeads : 0U;

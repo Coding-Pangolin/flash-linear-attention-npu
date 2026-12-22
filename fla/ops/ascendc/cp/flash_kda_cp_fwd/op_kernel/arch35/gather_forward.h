@@ -962,6 +962,7 @@ class ForwardComputeArch35 {
     static constexpr bool AllowFullCache = Save::writeChunkState;
     static constexpr bool MergedRecompute = SavedMultiRoot && AllowTraining && !AllowFullCache;
     static constexpr bool FlatRecompute = Schedule::flat && AllowTraining && !AllowFullCache;
+    static constexpr bool CachedRecompute = FlatRecompute || MergedRecompute;
 
 public:
     static constexpr bool kPrepareReceiver = false;
@@ -975,8 +976,9 @@ public:
     __aicore__ inline bool CanMergeRecompute(uint32_t headBegin, uint32_t headEnd) const
     {
         const uint32_t width = (headEnd != 0U ? headEnd : p_.heads) - headBegin;
+        const uint32_t chunks = (p_.tokens + 31U) / 32U;
         return p_.segments == 1U && (!p_.hasInitialState || p_.rank != p_.firstSource) &&
-            p_.tokens >= 64U && p_.tokens % 64U == 0U && p_.prepareCacheChunks >= p_.tokens / 32U &&
+            p_.tokens >= 64U && p_.prepareCacheChunks >= chunks &&
             width > 0U && p_.CacheHeads() >= width;
     }
 
@@ -1216,7 +1218,7 @@ public:
                 const uint32_t segLen = static_cast<uint32_t>(bounds[1] - bounds[0]);
                 const uint32_t chunks = (segLen + 31U) / 32U;
                 const uint32_t waveHeads = ((headEnd != 0U) ? headEnd : p_.heads) - headBegin;
-                if (waveHeads >= 2U * p_.workers && (waveHeads % (2U * p_.workers) == 0U)) {
+                if (waveHeads >= 2U * p_.workers && (waveHeads % (2U * p_.workers) == 0U) && (segLen % 64U == 0U)) {
                     KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
                         p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, headBegin, headEnd);
                     return;
@@ -1379,7 +1381,7 @@ public:
         const uint32_t chunks = (segLen + 31U) / 32U;
         const uint32_t pSplit = KcpCache32::TailSplitGroup(p_.heads, p_.workers, chunks);
         const bool allowDual = (p_.caches.h0 == nullptr) ||
-            (FlatRecompute && p_.caches.h0 != nullptr && (!p_.hasInitialState || p_.rank != p_.firstSource));
+            (CachedRecompute && p_.caches.h0 != nullptr && (!p_.hasInitialState || p_.rank != p_.firstSource));
         if (pSplit <= 1U && segment == 0U && p_.segments == 1U && allowDual && p_.heads <= p_.workers &&
             KcpCache32::CanDualStreamSameHead(chunks, segLen / 32U) && initial) {
             if (worker_ < p_.heads) {
@@ -1392,7 +1394,7 @@ public:
                     workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
                 ApplyAffineToCompactState(p_, worker_, lane_, h0Src, sub0, init1);
             }
-            if constexpr (FlatRecompute) {
+            if constexpr (CachedRecompute) {
                 KcpCachedForward::RunDualStreamSameHead<kIsCube, true>(
                     p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase);
             } else {
@@ -1405,7 +1407,7 @@ public:
             p_.heads >= 2U * p_.workers && (p_.heads % (2U * p_.workers) == 0U) &&
             (segLen % 64U == 0U) && chunks >= 2U &&
             (p_.CacheHeads() == 0U || p_.CacheHeads() >= p_.heads)) {
-            if constexpr (FlatRecompute) {
+            if constexpr (CachedRecompute) {
                 KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
                     p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase, 0U, p_.heads);
             } else {
@@ -1483,6 +1485,7 @@ public:
             const uint32_t waveHeads = ((headEnd != 0U) ? headEnd : p_.heads) - headBegin;
             if (segment == 0U && !p_.hasInitialState &&
                 waveHeads >= 2U * p_.workers && (waveHeads % (2U * p_.workers) == 0U) &&
+                (p_.tokens % 64U == 0U) &&
                 CanMergeRecompute(headBegin, headEnd)) {
                 RunSummaryImpl<true, true, false, true, false>(0, 0, headBegin, headEnd);
                 KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
@@ -1650,9 +1653,26 @@ public:
 #if defined(__DAV_C310_VEC__)
                         SyncAll<true>();
 #endif
+                        if constexpr (CachedRecompute) {
+                            if (compactOutgoing) {
+                                KcpCachedForward::Run<kIsCube, false, true>(
+                                    p_, workspace_, worker_, lane_, 0, true, p_.Slot(sendSlot), nullptr);
+                                return;
+                            }
+                        }
                         GatherRunSegmentTailTrain<Policy, AllowFullCache, kIsCube>(
                             p_, workspace_, worker_, lane_, 0, p_.Slot(sendSlot), compactOutgoing);
                         return;
+                    }
+                    if constexpr (MergedRecompute) {
+                        if (compactOutgoing && p_.tokens >= 64U && (p_.tokens % 64U == 0U) &&
+                            p_.heads >= 2U * p_.workers && (p_.heads % (2U * p_.workers) == 0U) &&
+                            p_.CacheHeads() >= p_.heads) {
+                            RunSummaryImpl<true, true, false, true, false>(0, 0);
+                            KcpCachedForward::RunDualStreamDualHead<kIsCube, true>(
+                                p_, workspace_, worker_, lane_, 0U, false, p_.Slot(sendSlot), nullptr, 0U, p_.heads);
+                            return;
+                        }
                     }
                 }
                 GatherRunSegment<Policy, true, AllowFullCache>(

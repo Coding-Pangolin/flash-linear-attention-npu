@@ -674,5 +674,195 @@ class KcpContractTests(unittest.TestCase):
         self.assertEqual(ctx_intra.exchange_mode, 5)  # INTRA_DIRECT_RELAY
         self.assertEqual(ctx_none.exchange_mode, 0)   # NONE
 
+    def test_w64_63case_sweep_host_routing_contract(self):
+        import torch
+
+        sweep_cases = [
+            ('sw_a_k00_mr_bnd_l2_sig_8k', 0, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k01_mr_bnd_l2_raw_8k', 1, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, False, None, False, False, False),
+            ('sw_a_k02_mr_bnd_raw_sig_8k', 2, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, False, True, None, False, False, False),
+            ('sw_a_k03_mr_bnd_raw_raw_8k', 3, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, False, False, None, False, False, False),
+            ('sw_a_k04_mr_dir_l2_sig_8k', 4, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, False, False, None, True, True, None, False, False, False),
+            ('sw_a_k05_mr_dir_l2_raw_8k', 5, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, False, False, None, True, False, None, False, False, False),
+            ('sw_a_k06_mr_dir_raw_sig_8k', 6, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, False, False, None, False, True, None, False, False, False),
+            ('sw_a_k07_mr_dir_raw_raw_8k', 7, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, False, False, None, False, False, None, False, False, False),
+            ('sw_a_k08_mr_sp_l2_sig_8k', 8, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, False, None, True, True, None, False, False, False),
+            ('sw_a_k09_mr_sp_l2_raw_8k', 9, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, False, None, True, False, None, False, False, False),
+            ('sw_a_k10_mr_sp_raw_sig_8k', 10, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, False, None, False, True, None, False, False, False),
+            ('sw_a_k11_mr_sp_raw_raw_8k', 11, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, False, None, False, False, None, False, False, False),
+            ('sw_a_k12_mr_infer_h_8k', 12, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, True, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k13_mr_tr_rec_fused_8k', 13, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k14_mr_tr_rec_flex_8k', 14, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, True, False, False, True, False, None, True, True, None, False, False, False),
+            ('sw_a_k15_mr_tr_saved_8k', 15, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, True, True, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k16_flat_infer_fused_8k', 16, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k17_flat_infer_flex_8k', 17, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, False, False, False, False, False, None, False, True, None, False, False, False),
+            ('sw_a_k18_flat_infer_h_8k', 18, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, False, False, True, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k19_flat_tr_rec_fused_8k', 19, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k20_flat_tr_rec_flex_8k', 20, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, True, False, False, True, False, None, True, True, None, False, False, False),
+            ('sw_a_k21_flat_tr_saved_8k', 21, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, True, True, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_a_k22_comm_hierwave_8k', 22, 4, 2, 64, (0, 32768), 'hierarchical_scan', False, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k00_16k', 0, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k04_16k', 4, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, False, False, False, False, False, None, True, True, None, False, False, False),
+            ('sw_b_k08_16k', 8, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, False, False, False, True, False, None, True, True, None, False, False, False),
+            ('sw_b_k12_16k', 12, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, False, False, True, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k13_16k', 13, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k14_16k', 14, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, True, False, False, True, False, None, True, True, None, False, False, False),
+            ('sw_b_k15_16k', 15, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, True, True, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k16_bnsd_16k', 16, 4, 4, 64, (0, 65536), 'ptp_scan_em', False, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k19_bnsd_16k', 19, 4, 4, 64, (0, 65536), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_b_k21_bnsd_16k', 21, 4, 4, 64, (0, 65536), 'ptp_scan_em', False, True, True, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k00_h16_8k', 0, 4, 4, 16, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k00_h32_8k', 0, 4, 4, 32, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k00_h48_16k', 0, 4, 4, 48, (0, 65536), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k00_h96_8k', 0, 4, 4, 96, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k00_h128_8k', 0, 4, 4, 128, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k13_h16_8k', 13, 4, 4, 16, (0, 32768), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k13_h32_16k', 13, 4, 4, 32, (0, 65536), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k13_h48_16k', 13, 4, 4, 48, (0, 65536), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k13_h96_8k', 13, 4, 4, 96, (0, 32768), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k19_bnsd_h32_16k', 19, 4, 4, 32, (0, 65536), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_c_k19_bnsd_h96_8k', 19, 4, 4, 96, (0, 32768), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k00_tail_8224', 0, 4, 4, 64, (0, 32896), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k13_tail_8224', 13, 4, 4, 64, (0, 32896), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k19_bnsd_h32_tail_8224', 19, 4, 4, 32, (0, 32896), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k16_bsnd_8k', 16, 4, 4, 64, (0, 32768), 'ptp_scan_em', False, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k19_bsnd_16k', 19, 4, 4, 64, (0, 65536), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k19_ntd_16k', 19, 4, 4, 64, (0, 65536), 'ptp_scan_em', False, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k00_packed_4seg_even_8k', 0, 4, 4, 64, (0, 2048, 4096, 6144, 26624, 28672, 30720, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k00_packed_4seg_unaligned_8k', 0, 4, 4, 64, (0, 1500, 4000, 5777, 26991, 28768, 31268, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k13_packed_4seg_even_8k', 13, 4, 4, 64, (0, 2048, 4096, 6144, 26624, 28672, 30720, 32768), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k00_gva4_16k', 0, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k13_gva4_16k', 13, 4, 4, 64, (0, 65536), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k13_init_state_8k', 13, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_d_k00_nocache_8k', 0, 4, 4, 64, (0, 32768), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, 64, False, False, False),
+            ('sw_e_cp8_k00_h64_16k', 0, 8, 8, 64, (0, 131072), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_e_cp8_k00_h64_32k', 0, 8, 8, 64, (0, 262144), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_e_cp8_k00_gva4_32k', 0, 8, 8, 64, (0, 262144), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_e_cp8_k13_h64_16k', 13, 8, 8, 64, (0, 131072), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_e_cp8_k13_h64_32k', 13, 8, 8, 64, (0, 262144), 'hierarchical_scan', True, True, False, False, True, True, -5.0, True, True, None, False, False, False),
+            ('sw_e_cp8_k22_twowave_h64_8k', 22, 8, 2, 64, (0, 65536), 'hierarchical_scan', True, False, False, False, True, True, -5.0, True, True, None, True, False, False),
+        ]
+        self.assertEqual(len(sweep_cases), 63)
+
+        def resolve_save(train, full, chunks):
+            if full and (not train or not chunks):
+                return -1
+            if train:
+                return 3 if chunks else 2
+            return 1 if chunks else 0
+
+        def resolve_math(gate, safe, bound, alpha, norm, beta):
+            b = 0.0 if bound is None else float(bound)
+            if not (-5.0 <= b <= 0.0) or (not gate and b < 0.0) or (gate and not (b < 0.0) and (safe or not alpha)):
+                return -1
+            kind = 1 if not gate else (0 if b < 0.0 else 2)
+            return 4 * kind + 2 * (not norm) + (not beta)
+
+        def select_key(family, save, math_id):
+            if family == "MR":
+                if save == 0:
+                    return math_id
+                if save == 1:
+                    return 12
+                if save == 2:
+                    return 13 if math_id == 0 else 14
+                return 15
+            if family == "FLAT":
+                if save == 0:
+                    return 16 if math_id == 0 else 17
+                if save == 1:
+                    return 18
+                if save == 2:
+                    return 19 if math_id == 0 else 20
+                return 21
+            return 22
+
+        hit_keys = set()
+        routed = {}
+        stream = SimpleNamespace(npu_stream=1)
+        with patch.object(ascendc, "_stable", SimpleNamespace(_nowait_allowed=lambda: False), create=True):
+            for (name, exp_key, world, k_local, hv, cu, ex_str, mr, tr, dr, ris,
+                 use_gate, safe_gate, lb, l2, beta_sig, max_mb, mr_2w, mr_force, ffs) in sweep_cases:
+                ex_mode = 6 if ex_str == "hierarchical_scan" else (2 if ex_str == "ptp_scan" else 5)
+                state = shmem._ShmemState(
+                    1, stream, torch.device("cpu"), object(), range(world),
+                    exchange_mode=ex_mode, host=SimpleNamespace(),
+                    supports_training_caches=True,
+                    platform_limits=(True, 32, 16 << 20, 0, True, ffs),
+                    saved_mr_level=2,
+                )
+                cp = shmem.FlashKdaCpSession(
+                    state, 1, world, max(64, hv), local_world_size=k_local, mr_tree=mr,
+                    mr_2wave=mr_2w, mr_force=mr_force, max_cache_mb=max_mb,
+                )
+                meta = metadata.build_contiguous_metadata(list(cu), rank=1, world_size=world)
+                batch = SimpleNamespace(session=cp, metadata=meta, exchange_mode=ex_mode)
+                wire, _chunks, _sig = state.resolve_protocol(
+                    hv, batch,
+                    save_training=tr,
+                    disable_recompute=dr,
+                    return_intermediate_states=ris,
+                    safe_gate=safe_gate,
+                    lower_bound=lb,
+                    use_gate_in_kernel=use_gate,
+                    use_qk_l2norm_in_kernel=l2,
+                    use_beta_sigmoid_in_kernel=beta_sig,
+                )
+                algo = (wire >> 37) & 0xF
+                family = "COMM_FALLBACK" if algo in (4, 5, 8) else ("MR" if algo in (6, 7) else "FLAT")
+                save = resolve_save(tr, dr, ris or (tr and dr))
+                math_id = resolve_math(use_gate, safe_gate, lb, True, l2, beta_sig)
+                kid = select_key(family, save, math_id)
+                self.assertEqual(kid, exp_key, f"routing mismatch for {name}: algo={algo} family={family}")
+                hit_keys.add(kid)
+                routed[name] = (kid, algo, (wire >> 20) & 0xFF, ((wire >> 50) + 1) if (wire >> 50) else 0)
+
+        self.assertEqual(hit_keys, set(range(23)))
+        # Ruling #3 protocol boundary: K19 H=32 16K -> Fast(2), K19 H=64 16K -> Stream(3).
+        self.assertEqual(routed["sw_c_k19_bnsd_h32_16k"][:2], (19, 2))
+        self.assertEqual(routed["sw_b_k19_bnsd_16k"][:2], (19, 3))
+        # Fix #2 single-wave vs rolling MR batchHeads boundary.
+        self.assertEqual(routed["sw_c_k13_h16_8k"][:3], (13, 7, 16))
+        self.assertEqual(routed["sw_c_k13_h48_16k"][:3], (13, 7, 32))
+        # Fix #1 odd-chunk 8224 single-wave MR recompute.
+        self.assertEqual(routed["sw_d_k13_tail_8224"][:3], (13, 7, 64))
+        # Explicit 64 MiB nocache wire encoding.
+        self.assertEqual(routed["sw_d_k00_nocache_8k"][3], 64)
+
+    def test_w64_tail_split_root_and_kernel_invariants(self):
+        op = ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd"
+        tiling = (op / "op_host/op_tiling/flash_kda_cp_fwd_tiling.cpp").read_text(encoding="utf-8")
+        gather = (op / "op_kernel/arch35/gather_forward.h").read_text(encoding="utf-8")
+        mr = (op / "op_kernel/arch35/multiroot_striped_tree.h").read_text(encoding="utf-8")
+
+        # Fix #1 invariants: odd-chunk CanMergeRecompute + DualHead %64 guards.
+        self.assertIn("const uint32_t chunks = (p_.tokens + 31U) / 32U;", gather)
+        self.assertIn("p_.tokens >= 64U && p_.prepareCacheChunks >= chunks &&", gather)
+        self.assertIn("(waveHeads % (2U * p_.workers) == 0U) && (segLen % 64U == 0U)", gather)
+        self.assertIn("(p_.tokens % 64U == 0U) &&", gather)
+        # Fix #2 invariants: CachedRecompute, non-chunked MR entry, Last SameHead, r0 tailSplitRoot.
+        self.assertIn("static constexpr bool CachedRecompute = FlatRecompute || MergedRecompute;", gather)
+        self.assertIn("if constexpr (Compute::kSavedMultiRoot && !Compute::kMergedRecompute)", mr)
+        self.assertIn("(p.caches.h0 == nullptr || Compute::kMergedRecompute) && p.heads <= p.workers", mr)
+        self.assertIn("work.PrepareHalfSubSummaries(0U, p.heads);", mr)
+        self.assertIn("const bool tailSplitRoot = save == SavePolicy::RECOMPUTE && !td->hasInitialState &&", tiling)
+        self.assertIn("const bool cacheRoot = (td->savedChunks > 0 || dualRoot || tailSplitRoot) &&", tiling)
+
+        # Whitebox truth table for tiling.cpp tailSplitRoot / r0 cacheRoot on W=32 workers.
+        def eval_tail_split_root(heads, tokens, workers, save_is_recompute, has_init, agreed_batch):
+            max_chunks = (tokens + 31) // 32
+            tail_heads = heads % workers
+            tail_p = (workers // tail_heads) if tail_heads else 1
+            has_tail_split = (tail_p >= 2) and (max_chunks >= tail_p * 4)
+            return save_is_recompute and (not has_init) and (agreed_batch == heads) and has_tail_split
+
+        self.assertTrue(eval_tail_split_root(16, 8192, 32, True, False, 16))
+        self.assertTrue(eval_tail_split_root(48, 8192, 32, True, False, 48))
+        self.assertFalse(eval_tail_split_root(48, 16384, 32, True, False, 32))  # rolling wave
+        self.assertFalse(eval_tail_split_root(16, 8192, 32, True, True, 16))    # initial_state
+        self.assertFalse(eval_tail_split_root(16, 8192, 32, False, False, 16))  # TRAIN_SAVED / INFER_H
+        self.assertFalse(eval_tail_split_root(32, 8192, 32, True, False, 32))   # no tail split
+        self.assertFalse(eval_tail_split_root(64, 8192, 32, True, False, 64))   # no tail split
+
 if __name__ == "__main__":
     unittest.main()

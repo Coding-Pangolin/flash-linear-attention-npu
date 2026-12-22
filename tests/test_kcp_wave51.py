@@ -19,17 +19,30 @@ class ForwardPlan(unittest.TestCase):
         boot.setUp()
         cp = boot.create()
         self.assertTrue(cp._mr_tree)
+        self.assertTrue(cp._mr_auto)
         self.assertEqual((cp._shmem.exchange_mode, cp._shmem.saved_mr_level), (6, 2))
         cp.world_size = cp.local_world_size = 4
         cp._shmem.device = "cpu"
         ctx = metadata.build_flash_kda_cp_context(None, session=cp, tokens_per_rank=128)
         self.assertEqual(ctx.exchange_mode, 6)
-        _, _, protocol = cp._shmem.resolve_protocol(
+        wire, _, protocol = cp._shmem.resolve_protocol(
             64, ctx, save_training=False, disable_recompute=False, return_intermediate_states=False,
             safe_gate=True, lower_bound=-5., use_gate_in_kernel=True,
             use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
-        self.assertTrue(protocol[2])
+        # Wave 65 Option B: single-node CP4 auto (multiroot=None) prefers FLAT Stream when eligible.
+        self.assertEqual((protocol[0], protocol[2], (wire >> 37) & 0xF), (2, False, shmem._STREAM))
         self.assertEqual(boot.rounds, ["gather", "broadcast", "gather"])
+        cp_mr = boot.create(multiroot=True)
+        self.assertTrue(cp_mr._mr_tree)
+        self.assertFalse(cp_mr._mr_auto)
+        cp_mr.world_size = cp_mr.local_world_size = 4
+        cp_mr._shmem.device = "cpu"
+        ctx_mr = metadata.build_flash_kda_cp_context(None, session=cp_mr, tokens_per_rank=128)
+        _, _, protocol_mr = cp_mr._shmem.resolve_protocol(
+            64, ctx_mr, save_training=False, disable_recompute=False, return_intermediate_states=False,
+            safe_gate=True, lower_bound=-5., use_gate_in_kernel=True,
+            use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
+        self.assertTrue(protocol_mr[2])
         scan = boot.create(exchange_mode="ptp_scan_em")
         self.assertEqual(scan._shmem.exchange_mode, 2)
         self.assertFalse(scan._mr_tree)

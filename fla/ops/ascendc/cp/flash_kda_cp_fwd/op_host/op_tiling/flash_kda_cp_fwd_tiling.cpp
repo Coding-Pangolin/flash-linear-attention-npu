@@ -79,7 +79,6 @@ using namespace KcpShmem;
 struct Normalized {
     WirePlan wire{};
     bool safeGate = false;
-    bool tnd = false;
     uint64_t reserve = 0;
     uint64_t l2 = 0;
 };
@@ -305,7 +304,6 @@ ge::graphStatus ValidateAndNormalize(gert::TilingContext* context, Normalized& n
         }
     }
     normalized.safeGate = *safeGate;
-    normalized.tnd = packed && tokenMajor;
     normalized.reserve = std::max<uint64_t>(platform.GetLibApiWorkSpaceSize(), 16ULL << 20);
     platform.GetCoreMemSize(platform_ascendc::CoreMemType::L2, normalized.l2);
     const uint32_t availCores = cores;
@@ -364,7 +362,7 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
     const bool plainInference = save == SavePolicy::INFER;
     const bool hierarchical = baseExchange == kExchangeHierarchicalScan;
     const bool logSlot = IsLogSlotExchangeMode(baseExchange);
-    const bool savedMrPolicy = wire.explicitConfig() && wire.mr() && normalized.tnd && !plainInference;
+    const bool savedMrPolicy = wire.explicitConfig() && wire.mr() && !plainInference;
     const bool guarded = math != 0 || save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H ||
         (hierarchical && (!wire.mr() || wire.twoWave()));
 #if defined(KCP_SHMEM_REUSE_ZERO_TAIL)

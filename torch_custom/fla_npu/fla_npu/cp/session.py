@@ -409,7 +409,7 @@ def estimate_flash_kda_cp_memory_bytes(*, world_size, num_heads, max_tokens_per_
                                       max_cache_mb=None, enable_training=False, disable_recompute=False,
                                       return_intermediate_states=False, safe_gate=True, aic_cores=32,
                                       mix_reserve_bytes=16 << 20):
-    """Per-rank forward memory for a spanning TND batch. No stream or SHMEM initialization.
+    """Per-rank forward memory for a spanning batch (layout-agnostic). No stream or SHMEM initialization.
 
     The peak covers token lengths through the cap. Growth models doubling from
     half the cap. safe_gate=True assumes fused gate, Q/K normalization and beta.
@@ -613,6 +613,7 @@ class _ShmemState:
         key = (actual_heads, layout, save_training, disable_recompute, return_intermediate_states,
                bounded, use_gate_in_kernel, use_qk_l2norm_in_kernel, use_beta_sigmoid_in_kernel,
                self, self.saved_mr_level, session.num_heads, session.world_size, session.local_world_size, session._mr_tree,
+               getattr(session, "_mr_auto", False), getattr(session, "_mr_force", False),
                session._mr_radix4, session._mr_2wave, session._mr_stageb_prune,
                session._mr_dual_chassis_bridge, bool(session.topology_info.get("dual_chassis")),
                session._max_cache_mb, session._auto_cache,
@@ -695,6 +696,26 @@ class _ShmemState:
         dual_chassis = bool(getattr(session, "topology_info", {}).get("dual_chassis", False))
         dual_bridge = False
         mr_flags = 0
+        # Wave 65 Option B (layout-agnostic topology policy):
+        # Under default multiroot=None (auto) on single-node CP<=4, prefer FLAT Protocol::Stream
+        # whenever Stream is physically eligible (proven -10%..-18% faster than MR across Infer,
+        # Recompute, and TrainSaved for all 4 layouts). Explicit multiroot=True, mr_force=True,
+        # sticky MR (T<=64), CP8+, and all multi-node topologies stay on MR across all 4 layouts.
+        if (base_mode == 6 and mr_tree and getattr(session, "_mr_auto", False)
+                and not getattr(session, "_mr_force", False) and not sticky_width
+                and world <= 4 and world == k_local and fast_a5 and not self.force_fast
+                and span_all_ranks and batch.metadata.span_all_ranks_tolerant
+                and self.reuse_zero_tail):
+            can_stream = (save_training or not saved_chunks or
+                          (actual_heads % workers == 0))
+            if can_stream:
+                flat_guarded = dynamic or bool(saved_chunks)
+                flat_fit = _cache_capacity(tokens, workers, self.mix_reserve, max_ws_mb, flat_guarded, mr_heads=0)
+                flat_waves = (actual_heads + workers - 1) // workers
+                if (min(actual_heads, workers) <= flat_fit and
+                        (actual_heads <= flat_fit or flat_waves <= 4 * (world - 1).bit_length()) and
+                        _stream_plan(tokens, actual_heads, workers, world, self.l2_bytes, saved_chunks)[0]):
+                    base_mode = 2
         if base_mode == 6 and k_local <= world:
             # Bit 19 marks an explicit hierarchical plan.
             mr_flags = 1 << 19
@@ -702,7 +723,7 @@ class _ShmemState:
             intermediate = not save_training and saved_chunks > 0
             recompute = save_training and not disable_recompute
             full = save_training and disable_recompute and saved_chunks > 0
-            enhanced = layout == 2 and self.saved_mr_level >= 1 and (
+            enhanced = self.saved_mr_level >= 1 and (
                 intermediate or recompute or (self.saved_mr_level >= 2 and full)
             )
             max_slots = _mr_slots(world, actual_heads, k_local) if mr_tree and fast_a5 and (plain or enhanced) else -1
@@ -1131,7 +1152,7 @@ class FlashKdaCpSession:
 
     def __init__(self, shmem, rank, world_size, num_heads, *,
                  local_world_size=None, max_tokens_per_rank=None, enable_training=False,
-                 mr_tree=False, mr_radix4=False, mr_2wave=False, mr_force=False,
+                 mr_tree=False, mr_auto=False, mr_radix4=False, mr_2wave=False, mr_force=False,
                  max_cache_mb=None, topology_info=None, mr_stageb_prune=True,
                  mr_dual_chassis_bridge=False, control_group=None):
         if control_group is not None and shmem.group is not control_group:
@@ -1146,6 +1167,7 @@ class FlashKdaCpSession:
         self.max_tokens_per_rank = max_tokens_per_rank
         self.enable_training = enable_training
         self._mr_tree = bool(mr_tree)
+        self._mr_auto = bool(mr_auto)
         self._mr_radix4 = bool(mr_radix4)
         self._mr_2wave = bool(mr_2wave)
         self._mr_force = bool(mr_force)
@@ -1224,7 +1246,8 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         if type(mode) is not str or type(exchange_mode) is not str:
             raise ValueError("engine and exchange_mode must be strings")
         mr_tree = exchange_mode == "hierarchical_scan" if multiroot is None else multiroot
-        switches = dict(multiroot=mr_tree, strict_agree=strict_agree, mr_2wave=mr_2wave, mr_force=mr_force,
+        mr_auto = (multiroot is None and mr_tree)
+        switches = dict(multiroot=mr_tree, mr_auto=mr_auto, strict_agree=strict_agree, mr_2wave=mr_2wave, mr_force=mr_force,
                         mr_stageb_prune=mr_stageb_prune, mr_dual_chassis_bridge=mr_dual_chassis_bridge,
                         force_fast_scan=force_fast_scan)
         for name, value in switches.items():
@@ -1375,7 +1398,7 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         shmem, rank, world, num_heads, control_group=control_group,
         local_world_size=local_world_size, max_tokens_per_rank=max_tokens_per_rank,
         enable_training=enable_training,
-        mr_tree=mr_tree, mr_radix4=mr_radix4, mr_2wave=mr_2wave, mr_force=mr_force,
+        mr_tree=mr_tree, mr_auto=mr_auto, mr_radix4=mr_radix4, mr_2wave=mr_2wave, mr_force=mr_force,
         mr_stageb_prune=mr_stageb_prune,
         mr_dual_chassis_bridge=mr_dual_chassis_bridge,
         max_cache_mb=max_cache_mb,

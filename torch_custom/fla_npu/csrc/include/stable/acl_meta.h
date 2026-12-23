@@ -11,7 +11,10 @@
 
 #include "stable/runtime.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -124,12 +127,50 @@ inline AclDestroyIntArrayFn acl_destroy_int_array() {
   return fn;
 }
 
+// Own the shim's shape/stride snapshot. Ordinary ranks fit inline and higher
+// ranks retain the original dynamically sized storage.
+class TensorDims {
+ public:
+  static constexpr size_t kInline = 8;
+
+  void assign(const int64_t* values, size_t count) {
+    if (count <= kInline) {
+      std::copy_n(values, count, local_.begin());
+      extra_.clear();
+    } else {
+      extra_.assign(values, values + count);
+    }
+    size_ = count;
+  }
+
+  size_t size() const { return size_; }
+  const int64_t* data() const { return extra_.empty() ? local_.data() : extra_.data(); }
+  int64_t operator[](size_t index) const { return data()[index]; }
+  int64_t back() const { return data()[size_ - 1]; }
+  int64_t& at(size_t index) {
+    if (index >= size_) throw std::out_of_range("tensor dimension");
+    return extra_.empty() ? local_[index] : extra_[index];
+  }
+  void pop_back() {
+    if (!extra_.empty()) extra_.pop_back();
+    --size_;
+  }
+  bool operator!=(const TensorDims& other) const {
+    return size_ != other.size_ || !std::equal(data(), data() + size_, other.data());
+  }
+
+ private:
+  std::array<int64_t, kInline> local_{};
+  std::vector<int64_t> extra_;
+  size_t size_ = 0;
+};
+
 struct TensorMeta {
   bool defined = false;
   void* data = nullptr;
   int64_t ndim = 0;
-  std::vector<int64_t> sizes;
-  std::vector<int64_t> strides;
+  TensorDims sizes;
+  TensorDims strides;
   int64_t storage_offset = 0;
   int64_t storage_numel = 0;
   int32_t scalar_type = 0;
@@ -159,8 +200,8 @@ inline void fill_meta(AtenTensorHandle handle, TensorMeta* meta) {
   int64_t* strides = nullptr;
   TORCH_ERROR_CODE_CHECK(aoti_torch_get_sizes(handle, &sizes));
   TORCH_ERROR_CODE_CHECK(aoti_torch_get_strides(handle, &strides));
-  meta->sizes.assign(sizes, sizes + meta->ndim);
-  meta->strides.assign(strides, strides + meta->ndim);
+  meta->sizes.assign(sizes, meta->ndim);
+  meta->strides.assign(strides, meta->ndim);
   TORCH_ERROR_CODE_CHECK(
       aoti_torch_get_storage_offset(handle, &meta->storage_offset));
   // Storage extent in elements, exactly like the ctypes path computes it from
@@ -364,8 +405,11 @@ class AclTensorView {
     // Off by default: `FLA_STABLE_DEBUG_DESC=1` prints what this descriptor
     // looks like, which is the only way to compare our arguments with the
     // ctypes reference's when a tiling accepts one and rejects the other.
-    if (const char* debug = std::getenv("FLA_STABLE_DEBUG_DESC")) {
-      if (debug[0] == '1') {
+    static const bool kDebugDesc = [] {
+      const char* debug = std::getenv("FLA_STABLE_DEBUG_DESC");
+      return debug != nullptr && debug[0] == '1';
+    }();
+    if (kDebugDesc) {
         std::fprintf(stderr, "[desc] shape=(");
         for (int64_t dim = 0; dim < meta.ndim; ++dim) {
           std::fprintf(stderr, "%s%lld", dim ? "," : "",
@@ -383,8 +427,67 @@ class AclTensorView {
                        static_cast<long long>(storage_dims[dim]));
         }
         std::fprintf(stderr, ") dtype=%d\n", meta.scalar_type);
-      }
     }
+    if (ptr_ == nullptr) {
+      throw std::runtime_error(
+          "fla_npu(stable): aclCreateTensor returned nullptr");
+    }
+  }
+
+  explicit AclTensorView(AtenTensorHandle handle,
+                         int32_t format = kAclFormatAuto,
+                         bool logical_storage = false) {
+    if (handle == nullptr) {
+      return;
+    }
+    void* tensor_data = nullptr;
+    int64_t ndim = 0;
+    int64_t* sizes = nullptr;
+    int64_t* strides = nullptr;
+    int64_t storage_offset = 0;
+    int64_t storage_bytes = 0;
+    int32_t scalar_type = 0;
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_data_ptr(handle, &tensor_data));
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_dim(handle, &ndim));
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_sizes(handle, &sizes));
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_strides(handle, &strides));
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_storage_offset(handle, &storage_offset));
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_storage_size(handle, &storage_bytes));
+    TORCH_ERROR_CODE_CHECK(aoti_torch_get_dtype(handle, &scalar_type));
+    const int64_t item_size = element_size(scalar_type);
+    const int64_t storage_numel = storage_bytes / item_size;
+    void* base_data = static_cast<uint8_t*>(tensor_data) - storage_offset * item_size;
+    bool contiguous = true;
+    int64_t expected = 1;
+    for (int64_t axis = ndim - 1; axis >= 0; --axis) {
+      if (sizes[axis] != 1 && strides[axis] != expected) {
+        contiguous = false;
+        break;
+      }
+      expected *= sizes[axis];
+    }
+    format_ = (format < 0)
+        ? (ndim == 4 ? kAclFormatNchw : (ndim == 5 ? kAclFormatNcdhw : kAclFormatNd))
+        : format;
+    const bool logical = logical_storage && contiguous;
+    const int64_t* storage_dims = logical ? sizes : &storage_numel;
+    const uint64_t storage_rank = logical ? static_cast<uint64_t>(ndim) : 1;
+    ptr_ = acl_create_tensor()(
+        sizes, static_cast<uint64_t>(ndim), acl_dtype(scalar_type), strides,
+        storage_offset, format_, storage_dims, storage_rank, base_data);
+    if (ptr_ == nullptr) {
+      throw std::runtime_error(
+          "fla_npu(stable): aclCreateTensor returned nullptr");
+    }
+  }
+
+  explicit AclTensorView(void* data, int64_t len_1d, int32_t scalar_type,
+                         int32_t format)
+      : format_(format) {
+    const int64_t dim = len_1d;
+    const int64_t stride = 1;
+    ptr_ = acl_create_tensor()(
+        &dim, 1, acl_dtype(scalar_type), &stride, 0, format_, &dim, 1, data);
     if (ptr_ == nullptr) {
       throw std::runtime_error(
           "fla_npu(stable): aclCreateTensor returned nullptr");
@@ -426,37 +529,38 @@ class AclTensorView {
   int32_t format_ = kAclFormatNd;
 };
 
-// Allocate a contiguous tensor of `meta`'s shape/dtype/device through the C
-// shim.  torch::stable::empty_like would be an aten::empty_like dispatcher round
-// trip (and needs a Tensor, reviving the stealing-temporary trap).
-inline torch::stable::Tensor allocate_like(const TensorMeta& meta) {
-  std::vector<int64_t> strides(meta.sizes.size(), 1);
-  for (size_t dim = meta.sizes.size(); dim-- > 1;) {
-    strides[dim - 1] = strides[dim] * meta.sizes[dim];
-  }
-  AtenTensorHandle handle = nullptr;
-  TORCH_ERROR_CODE_CHECK(aoti_torch_empty_strided(
-      static_cast<int64_t>(meta.sizes.size()), meta.sizes.data(),
-      strides.data(), meta.scalar_type, meta.device_type, meta.device_index,
-      &handle));
-  return torch::stable::Tensor(handle);  // steals the new reference
-}
-
-// Allocate a contiguous tensor with explicit sizes/dtype on `device_source`'s
-// device (used by the generated adapters, whose output shapes come from the
-// spec's structured `output` description).
-inline torch::stable::Tensor allocate_sizes(
-    const std::vector<int64_t>& sizes, int32_t dtype,
-    const TensorMeta& device_source) {
-  std::vector<int64_t> strides(sizes.size(), 1);
-  for (size_t dim = sizes.size(); dim-- > 1;) {
+// The shim consumes sizes and strides synchronously. In particular a braced
+// KCP output shape needs neither a temporary vector nor a heap stride buffer.
+inline torch::stable::Tensor allocate_contiguous(
+    const int64_t* sizes, size_t rank, int32_t dtype, const TensorMeta& device_source) {
+  std::array<int64_t, TensorDims::kInline> local;
+  std::vector<int64_t> extra;
+  if (rank > local.size()) extra.resize(rank);
+  int64_t* strides = extra.empty() ? local.data() : extra.data();
+  if (rank) strides[rank - 1] = 1;
+  for (size_t dim = rank; dim-- > 1;) {
     strides[dim - 1] = strides[dim] * sizes[dim];
   }
   AtenTensorHandle handle = nullptr;
   TORCH_ERROR_CODE_CHECK(aoti_torch_empty_strided(
-      static_cast<int64_t>(sizes.size()), sizes.data(), strides.data(), dtype,
+      static_cast<int64_t>(rank), sizes, strides, dtype,
       device_source.device_type, device_source.device_index, &handle));
   return torch::stable::Tensor(handle);
+}
+
+inline torch::stable::Tensor allocate_like(const TensorMeta& meta) {
+  return allocate_contiguous(meta.sizes.data(), meta.sizes.size(), meta.scalar_type, meta);
+}
+
+template <class Sizes>
+inline torch::stable::Tensor allocate_sizes(
+    const Sizes& sizes, int32_t dtype, const TensorMeta& device_source) {
+  return allocate_contiguous(sizes.data(), sizes.size(), dtype, device_source);
+}
+
+inline torch::stable::Tensor allocate_sizes(
+    std::initializer_list<int64_t> sizes, int32_t dtype, const TensorMeta& device_source) {
+  return allocate_contiguous(sizes.begin(), sizes.size(), dtype, device_source);
 }
 
 // Allocate a 1-D byte buffer (workspace) on `meta`'s device.
@@ -520,6 +624,14 @@ class AclIntArrayView {
     }
     ptr_ = acl_create_int_array()(owned_.data(),
                                   static_cast<uint64_t>(owned_.size()));
+    if (ptr_ == nullptr) {
+      throw std::runtime_error(
+          "fla_npu(stable): aclCreateIntArray returned nullptr");
+    }
+  }
+
+  explicit AclIntArrayView(int64_t single_value) {
+    ptr_ = acl_create_int_array()(&single_value, 1);
     if (ptr_ == nullptr) {
       throw std::runtime_error(
           "fla_npu(stable): aclCreateIntArray returned nullptr");

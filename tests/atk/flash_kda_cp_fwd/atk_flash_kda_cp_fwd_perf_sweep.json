@@ -1,0 +1,4412 @@
+[
+  {
+    "id": 0,
+    "default_seed": 4001,
+    "name": "flash_kda_cp_fwd_00_sw_a_k00_mr_bnd_l2_sig_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_bnd\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k00_mr_bnd_l2_sig_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4001, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "default_seed": 4002,
+    "name": "flash_kda_cp_fwd_01_sw_a_k01_mr_bnd_l2_raw_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_bnd\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 1, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k01_mr_bnd_l2_raw_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4002, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 1, \"use_beta_sigmoid\": false, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "default_seed": 4003,
+    "name": "flash_kda_cp_fwd_02_sw_a_k02_mr_bnd_raw_sig_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_bnd\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 2, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k02_mr_bnd_raw_sig_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4003, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 2, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "default_seed": 4004,
+    "name": "flash_kda_cp_fwd_03_sw_a_k03_mr_bnd_raw_raw_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_bnd\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 3, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k03_mr_bnd_raw_raw_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4004, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 3, \"use_beta_sigmoid\": false, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 4,
+    "default_seed": 4005,
+    "name": "flash_kda_cp_fwd_04_sw_a_k04_mr_dir_l2_sig_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_dir\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 4, \"family\": \"mr_dir\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k04_mr_dir_l2_sig_8k\", \"nz\": false, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4005, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 4, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": false, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 5,
+    "default_seed": 4006,
+    "name": "flash_kda_cp_fwd_05_sw_a_k05_mr_dir_l2_raw_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_dir\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 5, \"family\": \"mr_dir\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k05_mr_dir_l2_raw_8k\", \"nz\": false, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4006, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 5, \"use_beta_sigmoid\": false, \"use_gate_in_kernel\": false, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 6,
+    "default_seed": 4007,
+    "name": "flash_kda_cp_fwd_06_sw_a_k06_mr_dir_raw_sig_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_dir\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 6, \"family\": \"mr_dir\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k06_mr_dir_raw_sig_8k\", \"nz\": false, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4007, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 6, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": false, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 7,
+    "default_seed": 4008,
+    "name": "flash_kda_cp_fwd_07_sw_a_k07_mr_dir_raw_raw_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_dir\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 7, \"family\": \"mr_dir\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k07_mr_dir_raw_raw_8k\", \"nz\": false, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4008, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 7, \"use_beta_sigmoid\": false, \"use_gate_in_kernel\": false, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 8,
+    "default_seed": 4009,
+    "name": "flash_kda_cp_fwd_08_sw_a_k08_mr_sp_l2_sig_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_sp\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 8, \"family\": \"mr_sp\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k08_mr_sp_l2_sig_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4009, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 8, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 9,
+    "default_seed": 4010,
+    "name": "flash_kda_cp_fwd_09_sw_a_k09_mr_sp_l2_raw_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_sp\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 9, \"family\": \"mr_sp\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k09_mr_sp_l2_raw_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4010, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 9, \"use_beta_sigmoid\": false, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 10,
+    "default_seed": 4011,
+    "name": "flash_kda_cp_fwd_10_sw_a_k10_mr_sp_raw_sig_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_sp\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 10, \"family\": \"mr_sp\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k10_mr_sp_raw_sig_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4011, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 10, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 11,
+    "default_seed": 4012,
+    "name": "flash_kda_cp_fwd_11_sw_a_k11_mr_sp_raw_raw_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_sp\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 11, \"family\": \"mr_sp\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k11_mr_sp_raw_raw_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4012, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 11, \"use_beta_sigmoid\": false, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 12,
+    "default_seed": 4013,
+    "name": "flash_kda_cp_fwd_12_sw_a_k12_mr_infer_h_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R2_rolling_base\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 12, \"family\": \"mr_saved_h\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k12_mr_infer_h_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": true, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4013, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 12, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 13,
+    "default_seed": 4014,
+    "name": "flash_kda_cp_fwd_13_sw_a_k13_mr_tr_rec_fused_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_tr_rec\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k13_mr_tr_rec_fused_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4014, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 14,
+    "default_seed": 4015,
+    "name": "flash_kda_cp_fwd_14_sw_a_k14_mr_tr_rec_flex_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_mr_tr_rec\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 14, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k14_mr_tr_rec_flex_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4015, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 14, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 15,
+    "default_seed": 4016,
+    "name": "flash_kda_cp_fwd_15_sw_a_k15_mr_tr_saved_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R2_rolling_base\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": true, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 15, \"family\": \"mr_tr_saved\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_a_k15_mr_tr_saved_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4016, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 15, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 16,
+    "default_seed": 4017,
+    "name": "flash_kda_cp_fwd_16_sw_a_k16_flat_infer_fused_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R4_flat_vs_mr\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 16, \"family\": \"flat_infer\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k16_flat_infer_fused_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4017, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 16, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 17,
+    "default_seed": 4018,
+    "name": "flash_kda_cp_fwd_17_sw_a_k17_flat_infer_flex_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R5_integrity\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 17, \"family\": \"flat_infer_flex\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k17_flat_infer_flex_8k\", \"nz\": false, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4018, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 17, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": false, \"use_qk_l2norm\": false, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 18,
+    "default_seed": 4019,
+    "name": "flash_kda_cp_fwd_18_sw_a_k18_flat_infer_h_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R5_integrity\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 18, \"family\": \"flat_saved_h\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k18_flat_infer_h_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": true, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4019, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 18, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 19,
+    "default_seed": 4020,
+    "name": "flash_kda_cp_fwd_19_sw_a_k19_flat_tr_rec_fused_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_flat_tr_rec\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k19_flat_tr_rec_fused_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4020, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 20,
+    "default_seed": 4021,
+    "name": "flash_kda_cp_fwd_20_sw_a_k20_flat_tr_rec_flex_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R1_flat_tr_rec\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 20, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k20_flat_tr_rec_flex_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4021, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 20, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 21,
+    "default_seed": 4022,
+    "name": "flash_kda_cp_fwd_21_sw_a_k21_flat_tr_saved_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R2_rolling_base\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": true, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 21, \"family\": \"flat_tr_saved\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k21_flat_tr_saved_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4022, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 21, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 22,
+    "default_seed": 4023,
+    "name": "flash_kda_cp_fwd_22_sw_a_k22_comm_hierwave_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"_virtual_local_world_size\": 2, \"anomaly_group\": \"R5_integrity\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 22, \"family\": \"comm_fallback\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_a_k22_comm_hierwave_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4023, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"A\", \"tiling_key\": 22, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 23,
+    "default_seed": 4101,
+    "name": "flash_kda_cp_fwd_23_sw_b_k00_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k00_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4101, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 24,
+    "default_seed": 4102,
+    "name": "flash_kda_cp_fwd_24_sw_b_k04_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 4, \"family\": \"mr_dir\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k04_16k\", \"nz\": false, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4102, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 4, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": false, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 25,
+    "default_seed": 4103,
+    "name": "flash_kda_cp_fwd_25_sw_b_k08_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 8, \"family\": \"mr_sp\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k08_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4103, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 8, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 26,
+    "default_seed": 4104,
+    "name": "flash_kda_cp_fwd_26_sw_b_k12_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 12, \"family\": \"mr_saved_h\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k12_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": true, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4104, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 12, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 27,
+    "default_seed": 4105,
+    "name": "flash_kda_cp_fwd_27_sw_b_k13_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k13_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4105, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 28,
+    "default_seed": 4106,
+    "name": "flash_kda_cp_fwd_28_sw_b_k14_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 14, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -1.5, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": null, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k14_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": false, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4106, \"slow_mixed\": false, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 14, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 29,
+    "default_seed": 4107,
+    "name": "flash_kda_cp_fwd_29_sw_b_k15_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": true, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 15, \"family\": \"mr_tr_saved\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_b_k15_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4107, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 15, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 30,
+    "default_seed": 4108,
+    "name": "flash_kda_cp_fwd_30_sw_b_k16_bnsd_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 16, \"family\": \"flat_infer\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_b_k16_bnsd_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4108, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 16, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 31,
+    "default_seed": 4109,
+    "name": "flash_kda_cp_fwd_31_sw_b_k19_bnsd_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_b_k19_bnsd_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4109, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 32,
+    "default_seed": 4110,
+    "name": "flash_kda_cp_fwd_32_sw_b_k21_bnsd_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_rolling_16k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": true, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 21, \"family\": \"flat_tr_saved\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_b_k21_bnsd_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4110, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"B\", \"tiling_key\": 21, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 33,
+    "default_seed": 4201,
+    "name": "flash_kda_cp_fwd_33_sw_c_k00_h16_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 16, \"HV\": 16, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k00_h16_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4201, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 34,
+    "default_seed": 4202,
+    "name": "flash_kda_cp_fwd_34_sw_c_k00_h32_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 32, \"HV\": 32, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k00_h32_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4202, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 35,
+    "default_seed": 4203,
+    "name": "flash_kda_cp_fwd_35_sw_c_k00_h48_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 48, \"HV\": 48, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k00_h48_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4203, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 36,
+    "default_seed": 4204,
+    "name": "flash_kda_cp_fwd_36_sw_c_k00_h96_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 96, \"HV\": 96, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k00_h96_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4204, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 37,
+    "default_seed": 4205,
+    "name": "flash_kda_cp_fwd_37_sw_c_k00_h128_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 128, \"HV\": 128, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k00_h128_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4205, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 38,
+    "default_seed": 4206,
+    "name": "flash_kda_cp_fwd_38_sw_c_k13_h16_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 16, \"HV\": 16, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k13_h16_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4206, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 39,
+    "default_seed": 4207,
+    "name": "flash_kda_cp_fwd_39_sw_c_k13_h32_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 32, \"HV\": 32, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k13_h32_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4207, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 40,
+    "default_seed": 4208,
+    "name": "flash_kda_cp_fwd_40_sw_c_k13_h48_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 48, \"HV\": 48, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k13_h48_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4208, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 41,
+    "default_seed": 4209,
+    "name": "flash_kda_cp_fwd_41_sw_c_k13_h96_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 96, \"HV\": 96, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_c_k13_h96_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4209, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 42,
+    "default_seed": 4210,
+    "name": "flash_kda_cp_fwd_42_sw_c_k19_bnsd_h32_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 32, \"HV\": 32, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R3_head_scale\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_c_k19_bnsd_h32_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4210, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 43,
+    "default_seed": 4211,
+    "name": "flash_kda_cp_fwd_43_sw_c_k19_bnsd_h96_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 96, \"HV\": 96, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R3_head_scale_known\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_c_k19_bnsd_h96_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4211, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"C\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 44,
+    "default_seed": 4301,
+    "name": "flash_kda_cp_fwd_44_sw_d_k00_tail_8224",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8224, \"V\": 128, \"anomaly_group\": \"R4_tail_unaligned\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32896], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k00_tail_8224\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4301, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 45,
+    "default_seed": 4302,
+    "name": "flash_kda_cp_fwd_45_sw_d_k13_tail_8224",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8224, \"V\": 128, \"anomaly_group\": \"R4_tail_unaligned\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32896], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k13_tail_8224\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4302, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 46,
+    "default_seed": 4303,
+    "name": "flash_kda_cp_fwd_46_sw_d_k19_bnsd_h32_tail_8224",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 32, \"HV\": 32, \"K\": 128, \"T_local\": 8224, \"V\": 128, \"anomaly_group\": \"R4_tail_unaligned\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32896], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BNSD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_d_k19_bnsd_h32_tail_8224\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4303, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 47,
+    "default_seed": 4304,
+    "name": "flash_kda_cp_fwd_47_sw_d_k16_bsnd_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R4_layout\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 16, \"family\": \"flat_infer\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BSND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_d_k16_bsnd_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4304, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 16, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 48,
+    "default_seed": 4305,
+    "name": "flash_kda_cp_fwd_48_sw_d_k19_bsnd_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R4_layout\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"BSND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_d_k19_bsnd_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4305, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 49,
+    "default_seed": 4306,
+    "name": "flash_kda_cp_fwd_49_sw_d_k19_ntd_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R4_layout\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"ptp_scan_em\", \"expect_nocache\": false, \"expected_key\": 19, \"family\": \"flat_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"NTD\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": false, \"name\": \"sw_d_k19_ntd_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4306, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 19, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 50,
+    "default_seed": 4307,
+    "name": "flash_kda_cp_fwd_50_sw_d_k00_packed_4seg_even_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R4_packed\", \"beta_dtype\": \"fp32\", \"cu\": [0, 2048, 4096, 6144, 26624, 28672, 30720, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k00_packed_4seg_even_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4307, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 51,
+    "default_seed": 4308,
+    "name": "flash_kda_cp_fwd_51_sw_d_k00_packed_4seg_unaligned_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R4_packed\", \"beta_dtype\": \"fp32\", \"cu\": [0, 1500, 4000, 5777, 26991, 28768, 31268, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k00_packed_4seg_unaligned_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4308, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 52,
+    "default_seed": 4309,
+    "name": "flash_kda_cp_fwd_52_sw_d_k13_packed_4seg_even_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R4_packed\", \"beta_dtype\": \"fp32\", \"cu\": [0, 2048, 4096, 6144, 26624, 28672, 30720, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k13_packed_4seg_even_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4309, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 53,
+    "default_seed": 4310,
+    "name": "flash_kda_cp_fwd_53_sw_d_k00_gva4_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 16, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R4_gva\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k00_gva4_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4310, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 54,
+    "default_seed": 4311,
+    "name": "flash_kda_cp_fwd_54_sw_d_k13_gva4_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 16, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R4_gva\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k13_gva4_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4311, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 55,
+    "default_seed": 4312,
+    "name": "flash_kda_cp_fwd_55_sw_d_k13_init_state_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R4_init_state\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": true, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k13_init_state_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4312, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 56,
+    "default_seed": 4313,
+    "name": "flash_kda_cp_fwd_56_sw_d_k00_nocache_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"anomaly_group\": \"R5_nocache\", \"beta_dtype\": \"fp32\", \"cu\": [0, 32768], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": true, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": 64, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_d_k00_nocache_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4313, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"D\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 4}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 57,
+    "default_seed": 4401,
+    "name": "flash_kda_cp_fwd_57_sw_e_cp8_k00_h64_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_cp8_base\", \"beta_dtype\": \"fp32\", \"cu\": [0, 131072], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_e_cp8_k00_h64_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4401, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"E\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 8}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 58,
+    "default_seed": 4402,
+    "name": "flash_kda_cp_fwd_58_sw_e_cp8_k00_h64_32k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 32768, \"V\": 128, \"anomaly_group\": \"R2_cp8_32k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 262144], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_e_cp8_k00_h64_32k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4402, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"E\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 8}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 59,
+    "default_seed": 4403,
+    "name": "flash_kda_cp_fwd_59_sw_e_cp8_k00_gva4_32k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 16, \"HV\": 64, \"K\": 128, \"T_local\": 32768, \"V\": 128, \"anomaly_group\": \"R4_gva_cp8\", \"beta_dtype\": \"fp32\", \"cu\": [0, 262144], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 0, \"family\": \"mr_bnd\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_e_cp8_k00_gva4_32k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4403, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"E\", \"tiling_key\": 0, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 8}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 60,
+    "default_seed": 4404,
+    "name": "flash_kda_cp_fwd_60_sw_e_cp8_k13_h64_16k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 16384, \"V\": 128, \"anomaly_group\": \"R2_cp8_base\", \"beta_dtype\": \"fp32\", \"cu\": [0, 131072], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_e_cp8_k13_h64_16k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4404, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"E\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 8}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 61,
+    "default_seed": 4405,
+    "name": "flash_kda_cp_fwd_61_sw_e_cp8_k13_h64_32k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 32768, \"V\": 128, \"anomaly_group\": \"R2_cp8_32k\", \"beta_dtype\": \"fp32\", \"cu\": [0, 262144], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 13, \"family\": \"mr_tr_rec\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": false, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_e_cp8_k13_h64_32k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": true, \"scale\": 0.08838834764831845, \"seed\": 4405, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"E\", \"tiling_key\": 13, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 8}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  },
+  {
+    "id": 62,
+    "default_seed": 4406,
+    "name": "flash_kda_cp_fwd_62_sw_e_cp8_k22_twowave_h64_8k",
+    "aclnn_name": "FlashKdaCpFwd",
+    "version": "v2.1",
+    "api": "pytorch",
+    "api_type": "executor_flash_kda_cp_fwd",
+    "expected_error_msg": null,
+    "backward": false,
+    "standard": {
+      "acc": {
+        "cv_fused_double_benchmark": {
+          "max_re_ratio": 5,
+          "avg_re_ratio": 1.5,
+          "root_mean_squared_ratio": 1.5
+        }
+      },
+      "perf": "not_key"
+    },
+    "outputs": null,
+    "inputs": [
+      {
+        "name": "low_precision_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "bf16",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "fp32_marker",
+        "type": "tensor",
+        "required": true,
+        "dtype": "fp32",
+        "shape": [
+          1
+        ],
+        "range_values": [
+          0,
+          0
+        ],
+        "backward": false
+      },
+      {
+        "name": "case_spec",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "{\"H\": 64, \"HV\": 64, \"K\": 128, \"T_local\": 8192, \"V\": 128, \"_virtual_local_world_size\": 2, \"anomaly_group\": \"R5_integrity\", \"beta_dtype\": \"fp32\", \"cu\": [0, 65536], \"disable_recompute\": false, \"exchange_mode\": \"hierarchical_scan\", \"expect_nocache\": false, \"expected_key\": 22, \"family\": \"comm_fallback\", \"force_fast_scan\": false, \"gate_dtype\": \"fp32\", \"gate_mean\": -6.0, \"gate_std\": 0.5, \"initial_state\": false, \"layout\": \"TND\", \"lower_bound\": -5.0, \"max_cache_mb\": null, \"mr_2wave\": true, \"mr_force\": false, \"multiroot\": true, \"name\": \"sw_e_cp8_k22_twowave_h64_8k\", \"nz\": true, \"op\": \"flash_kda_cp_fwd\", \"output_final_state\": true, \"return_intermediate_states\": false, \"safe_gate\": true, \"save_training\": false, \"scale\": 0.08838834764831845, \"seed\": 4406, \"slow_mixed\": true, \"soc\": \"ascend950\", \"strict_agree\": false, \"svf\": false, \"tier\": \"E\", \"tiling_key\": 22, \"use_beta_sigmoid\": true, \"use_gate_in_kernel\": true, \"use_qk_l2norm\": true, \"v_scale\": 0.5, \"view_mode\": \"contig\", \"world\": 8}",
+        "backward": false
+      },
+      {
+        "name": "soc",
+        "type": "attr",
+        "required": true,
+        "dtype": "string",
+        "shape": null,
+        "range_values": "ascend950",
+        "backward": false
+      }
+    ]
+  }
+]

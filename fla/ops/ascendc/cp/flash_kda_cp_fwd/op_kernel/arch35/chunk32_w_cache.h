@@ -52,6 +52,7 @@ __aicore__ inline void Run(const Buffers& cache, uint64_t firstToken, uint32_t l
     GlobalTensor<bfloat16_t> akk, w;
     akk.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(cache.akk) + firstToken * chunk_size);
     w.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(cache.w) + firstToken * key_dim);
+    w.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
 
     WaitForVectors();
     PipeBarrier<PIPE_ALL>();

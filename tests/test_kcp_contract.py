@@ -835,9 +835,9 @@ class KcpContractTests(unittest.TestCase):
         gather = (op / "op_kernel/arch35/gather_forward.h").read_text(encoding="utf-8")
         mr = (op / "op_kernel/arch35/multiroot_striped_tree.h").read_text(encoding="utf-8")
 
-        # Fix #1 invariants: odd-chunk CanMergeRecompute + DualHead %64 guards.
-        self.assertIn("const uint32_t chunks = (p_.tokens + 31U) / 32U;", gather)
-        self.assertIn("p_.tokens >= 64U && p_.prepareCacheChunks >= chunks &&", gather)
+        # Fix #1 + W66 T1.1 invariants: odd-chunk & packed seg0 CanMergeRecompute + DualHead %64 guards.
+        self.assertIn("const uint32_t chunks = (seg0Len + 31U) / 32U;", gather)
+        self.assertIn("seg0Len >= 64U && p_.prepareCacheChunks >= chunks &&", gather)
         self.assertIn("(waveHeads % (2U * p_.workers) == 0U) && (segLen % 64U == 0U)", gather)
         self.assertIn("(p_.tokens % 64U == 0U) &&", gather)
         # Fix #2 invariants: CachedRecompute, non-chunked MR entry, Last SameHead, r0 tailSplitRoot.

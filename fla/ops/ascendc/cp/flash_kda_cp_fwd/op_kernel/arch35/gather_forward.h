@@ -971,14 +971,17 @@ public:
     static constexpr bool kFlatRecompute = FlatRecompute;
     static constexpr bool kAllowMidpoint = !SavedMultiRoot || MergedRecompute;
 
-    // Keys 13 and 14. A single local segment covers all tokens and fits in the
-    // rolling head cache; externally seeded roots retain the ordinary saved MR path.
+    // Keys 13 and 14. Segment 0 fits in the rolling head cache and has at least one
+    // 64-token pair (unlocking Packed segments > 1 seg0 as well as non-64-aligned lengths);
+    // externally seeded roots retain the ordinary saved MR path.
     __aicore__ inline bool CanMergeRecompute(uint32_t headBegin, uint32_t headEnd) const
     {
+        const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
+        const uint32_t seg0Len = static_cast<uint32_t>(bounds[1] - bounds[0]);
         const uint32_t width = (headEnd != 0U ? headEnd : p_.heads) - headBegin;
-        const uint32_t chunks = (p_.tokens + 31U) / 32U;
-        return p_.segments == 1U && (!p_.hasInitialState || p_.rank != p_.firstSource) &&
-            p_.tokens >= 64U && p_.prepareCacheChunks >= chunks &&
+        const uint32_t chunks = (seg0Len + 31U) / 32U;
+        return (!p_.hasInitialState || p_.rank != p_.firstSource) &&
+            seg0Len >= 64U && p_.prepareCacheChunks >= chunks &&
             width > 0U && p_.CacheHeads() >= width;
     }
 
@@ -1483,7 +1486,7 @@ public:
         KCP_TRACE_COMPUTE(p_, kStageFwd);
         if constexpr (MergedRecompute) {
             const uint32_t waveHeads = ((headEnd != 0U) ? headEnd : p_.heads) - headBegin;
-            if (segment == 0U && !p_.hasInitialState &&
+            if (p_.segments == 1U && segment == 0U && !p_.hasInitialState &&
                 waveHeads >= 2U * p_.workers && (waveHeads % (2U * p_.workers) == 0U) &&
                 (p_.tokens % 64U == 0U) &&
                 CanMergeRecompute(headBegin, headEnd)) {

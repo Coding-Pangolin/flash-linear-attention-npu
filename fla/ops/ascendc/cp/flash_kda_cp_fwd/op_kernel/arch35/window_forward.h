@@ -621,6 +621,9 @@ public:
 		__ubuf__ void* kPlus, __ubuf__ void* kPlusB, __ubuf__ void* kMinus, __ubuf__ void* kRes,
 		__ubuf__ void* odd, __ubuf__ void* gamma, bool save);
 	float a;
+	float softplus_alpha_ = 1.0f;
+	float softplus_cap_ = 3.4028190e+38f;
+	bool softplus_fast_ = false;
 	uint32_t group_count;  // 128-token 组数(= tiling nChunks)
 	uint64_t seq_len = 0;   // 每头真实 token 数(尾块支持;0 → group_count*tokens_per_group 无尾块)
 	uint32_t has_tail_ = 0; // seq_len % tokens_per_group != 0;无尾块时三处钳制点零额外计算

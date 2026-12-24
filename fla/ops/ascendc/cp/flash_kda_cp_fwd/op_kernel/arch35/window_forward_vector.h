@@ -675,6 +675,18 @@ template<typename Offset, bool LogAlpha>
 				if (a == 0.0f) {
 					a = -1.17549435e-38f;
 				}
+			} else if (Gate() == GateKind::Softplus) {
+				softplus_fast_ = (a >= -40.0f && a <= 40.0f);
+				if (softplus_fast_) {
+					auto alpha = Ub(0).template ReinterpretCast<float>();
+					AscendC::Duplicate(alpha, a, 8);
+					AscendC::PipeBarrier<PIPE_V>();
+					AscendC::Exp(alpha, alpha, 8);
+					AscendC::PipeBarrier<PIPE_ALL>();
+					softplus_alpha_ = alpha.GetValue(0);
+					// Guard against FP32 overflow on sp * alpha when a > 0; avoid division overflow when a <= 0.
+					softplus_cap_ = a > 0.0f ? (3.4028190e+38f / softplus_alpha_) : 3.4028190e+38f;
+				}
 			}
 		}
 		if (gate_flags & 1) {
@@ -902,40 +914,74 @@ __aicore__ inline void SplitSteps(__ubuf__ T* raw, __ubuf__ float* odd, __ubuf__
 			Duplicate(pe, 0.f);
 			Duplicate(po, 0.f);
 		}
-		for (uint16_t i = 0; i < chunk_size; ++i) {
-			RegTensor<float> e, o;
-			if constexpr (Fp32) {
-				DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, even + i * key_dim);
-			} else {
-				RegTensor<T> row;
-				DataCopy(row, raw + i * key_dim);
-				Cast<float, T, bf2fZero>(e, row, all);
-				Cast<float, T, bf2fOne>(o, row, all);
-			}
-			if constexpr (Kind == GateKind::BoundedSigmoid) {
-				Add(e, e, be, all);
-				Add(o, o, bo, all);
-				Muls(e, e, alpha, all);
-				Muls(o, o, alpha, all);
-				Exp(e, e, all);
-				Exp(o, o, all);
-				Adds(e, e, 1.f, all);
-				Adds(o, o, 1.f, all);
-				Div(e, lower, e, all);
-				Div(o, lower, o, all);
-			} else if constexpr (Kind == GateKind::DirectLog) {
-				Max(peak, peak, e, all);
-				Max(peak, peak, o, all);
-			}
-			// In-place compaction never overwrites a later input row.
-			DataCopy(even + i * half_channels, e, all);
-			DataCopy(odd + i * half_channels, o, all);
-			if constexpr (Kind != GateKind::Softplus) {
-				Add(pe, pe, e, all);
-				Add(po, po, o, all);
-				if (i == chunk_half_rows - 1) {
+		if constexpr (Kind == GateKind::DirectLog) {
+			RegTensor<float> peak1;
+			Duplicate(peak1, 0.f);
+			for (uint16_t i = 0; i < static_cast<uint16_t>(chunk_size); i += 2) {
+				RegTensor<float> e0, o0, e1, o1;
+				if constexpr (Fp32) {
+					DataCopy<float, LoadDist::DIST_DINTLV_B32>(e0, o0, even + i * key_dim);
+					DataCopy<float, LoadDist::DIST_DINTLV_B32>(e1, o1, even + (i + 1) * key_dim);
+				} else {
+					RegTensor<T> row0, row1;
+					DataCopy(row0, raw + i * key_dim);
+					DataCopy(row1, raw + (i + 1) * key_dim);
+					Cast<float, T, bf2fZero>(e0, row0, all);
+					Cast<float, T, bf2fOne>(o0, row0, all);
+					Cast<float, T, bf2fZero>(e1, row1, all);
+					Cast<float, T, bf2fOne>(o1, row1, all);
+				}
+				Max(peak, peak, e0, all);
+				Max(peak1, peak1, e1, all);
+				Max(peak, peak, o0, all);
+				Max(peak1, peak1, o1, all);
+				DataCopy(even + i * half_channels, e0, all);
+				DataCopy(odd + i * half_channels, o0, all);
+				DataCopy(even + (i + 1) * half_channels, e1, all);
+				DataCopy(odd + (i + 1) * half_channels, o1, all);
+				Add(pe, pe, e0, all);
+				Add(po, po, o0, all);
+				Add(pe, pe, e1, all);
+				Add(po, po, o1, all);
+				if (i == chunk_half_rows - 2) {
 					DataCopy(tmp + 2 * tmp_slot_elems, pe, all);
 					DataCopy(tmp + 3 * tmp_slot_elems, po, all);
+				}
+			}
+			Max(peak, peak, peak1, all);
+		} else {
+			for (uint16_t i = 0; i < static_cast<uint16_t>(chunk_size); ++i) {
+				RegTensor<float> e, o;
+				if constexpr (Fp32) {
+					DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, even + i * key_dim);
+				} else {
+					RegTensor<T> row;
+					DataCopy(row, raw + i * key_dim);
+					Cast<float, T, bf2fZero>(e, row, all);
+					Cast<float, T, bf2fOne>(o, row, all);
+				}
+				if constexpr (Kind == GateKind::BoundedSigmoid) {
+					Add(e, e, be, all);
+					Add(o, o, bo, all);
+					Muls(e, e, alpha, all);
+					Muls(o, o, alpha, all);
+					Exp(e, e, all);
+					Exp(o, o, all);
+					Adds(e, e, 1.f, all);
+					Adds(o, o, 1.f, all);
+					Div(e, lower, e, all);
+					Div(o, lower, o, all);
+				}
+				// In-place compaction never overwrites a later input row.
+				DataCopy(even + i * half_channels, e, all);
+				DataCopy(odd + i * half_channels, o, all);
+				if constexpr (Kind != GateKind::Softplus) {
+					Add(pe, pe, e, all);
+					Add(po, po, o, all);
+					if (i == chunk_half_rows - 1) {
+						DataCopy(tmp + 2 * tmp_slot_elems, pe, all);
+						DataCopy(tmp + 3 * tmp_slot_elems, po, all);
+					}
 				}
 			}
 		}
@@ -1008,6 +1054,166 @@ __aicore__ inline void RowRstd(__ubuf__ T* rows, __ubuf__ float* inv, float eps)
 	}
 }
 
+// W66 T2: Single-VF 2-row-unrolled L2 normalization reusing qAux/kAux FP32 scratch
+// (zero second BF16->FP32 cast, zero inter-VF PipeBarrier<PIPE_V>, 2x ReduceSum/dot ILP).
+template<bool ComputeQ, bool Fold, typename T>
+__aicore__ inline void NormalizeRowsFused(__ubuf__ T* q, __ubuf__ T* k,
+	__ubuf__ void* qAux, __ubuf__ void* kAux, __ubuf__ float* tmp,
+	__ubuf__ float* diagonal, float eps, float scale)
+{
+	__ubuf__ float* kEvenBuf = (__ubuf__ float*)k;
+	__ubuf__ float* kOddBuf = (__ubuf__ float*)kAux;
+	__ubuf__ float* qEvenBuf = (__ubuf__ float*)q;
+	__ubuf__ float* qOddBuf = (__ubuf__ float*)qAux;
+	__VEC_SCOPE__ {
+		MaskReg all = CreateMask<uint16_t, MaskPattern::ALL>();
+		UnalignReg storeK, storeQ;
+		__ubuf__ float* curK = tmp + tmp_slot_elems;
+		__ubuf__ float* curQ = tmp;
+		for (uint16_t i = 0; i < static_cast<uint16_t>(chunk_size); i += 2) {
+			{
+				RegTensor<T> rk0, rk1;
+				RegTensor<float> ke0, ko0, ke1, ko1;
+				DataCopy(rk0, k + i * key_dim);
+				DataCopy(rk1, k + (i + 1) * key_dim);
+				Cast<float, T, bf2fZero>(ke0, rk0, all);
+				Cast<float, T, bf2fOne>(ko0, rk0, all);
+				Cast<float, T, bf2fZero>(ke1, rk1, all);
+				Cast<float, T, bf2fOne>(ko1, rk1, all);
+				DataCopy(kEvenBuf + i * half_channels, ke0, all);
+				DataCopy(kEvenBuf + (i + 1) * half_channels, ke1, all);
+				DataCopy(kOddBuf + i * half_channels, ko0, all);
+				DataCopy(kOddBuf + (i + 1) * half_channels, ko1, all);
+				Mul(ke0, ke0, ke0, all);
+				Mul(ke1, ke1, ke1, all);
+				AscendC::Reg::MulAddDst(ke0, ko0, ko0, all);
+				AscendC::Reg::MulAddDst(ke1, ko1, ko1, all);
+				ReduceSum(ke0, ke0, all);
+				ReduceSum(ke1, ke1, all);
+				DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(curK, ke0, storeK, 1);
+				DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(curK, ke1, storeK, 1);
+			}
+			if constexpr (ComputeQ) {
+				RegTensor<T> rq0, rq1;
+				RegTensor<float> qe0, qo0, qe1, qo1;
+				DataCopy(rq0, q + i * key_dim);
+				DataCopy(rq1, q + (i + 1) * key_dim);
+				Cast<float, T, bf2fZero>(qe0, rq0, all);
+				Cast<float, T, bf2fOne>(qo0, rq0, all);
+				Cast<float, T, bf2fZero>(qe1, rq1, all);
+				Cast<float, T, bf2fOne>(qo1, rq1, all);
+				DataCopy(qEvenBuf + i * half_channels, qe0, all);
+				DataCopy(qEvenBuf + (i + 1) * half_channels, qe1, all);
+				DataCopy(qOddBuf + i * half_channels, qo0, all);
+				DataCopy(qOddBuf + (i + 1) * half_channels, qo1, all);
+				Mul(qe0, qe0, qe0, all);
+				Mul(qe1, qe1, qe1, all);
+				AscendC::Reg::MulAddDst(qe0, qo0, qo0, all);
+				AscendC::Reg::MulAddDst(qe1, qo1, qo1, all);
+				ReduceSum(qe0, qe0, all);
+				ReduceSum(qe1, qe1, all);
+				DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(curQ, qe0, storeQ, 1);
+				DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(curQ, qe1, storeQ, 1);
+			}
+		}
+		vstas(storeK, curK, 0, POST_UPDATE);
+		if constexpr (ComputeQ) {
+			vstas(storeQ, curQ, 0, POST_UPDATE);
+		}
+		LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+		{
+			RegTensor<float> xk, one;
+			Duplicate(one, 1.f);
+			uint32_t count = chunk_size;
+			auto valid = UpdateMask<float>(count);
+			DataCopy(xk, tmp + tmp_slot_elems);
+			Select(xk, xk, one, valid);
+			Adds(xk, xk, eps, all);
+			Sqrt(xk, xk, all);
+			if constexpr (ComputeQ) {
+				RegTensor<float> xq;
+				DataCopy(xq, tmp);
+				Select(xq, xq, one, valid);
+				Adds(xq, xq, eps, all);
+				Sqrt(xq, xq, all);
+				Div(xk, one, xk, all);
+				Div(xq, one, xq, all);
+				DataCopy(tmp + tmp_slot_elems, xk, all);
+				DataCopy(tmp, xq, all);
+			} else {
+				Div(xk, one, xk, all);
+				DataCopy(tmp + tmp_slot_elems, xk, all);
+			}
+		}
+		LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+		UnalignReg storeDiag;
+		__ubuf__ float* curDiag = diagonal;
+		for (uint16_t i = 0; i < static_cast<uint16_t>(chunk_size); i += 2) {
+			RegTensor<float> ke0, ko0, ke1, ko1, kn0, kn1;
+			RegTensor<T> lo, hi, outRow;
+			DataCopy(ke0, kEvenBuf + i * half_channels);
+			DataCopy(ke1, kEvenBuf + (i + 1) * half_channels);
+			DataCopy(ko0, kOddBuf + i * half_channels);
+			DataCopy(ko1, kOddBuf + (i + 1) * half_channels);
+			DataCopy<float, LoadDist::DIST_BRC_B32>(kn0, tmp + tmp_slot_elems + i);
+			DataCopy<float, LoadDist::DIST_BRC_B32>(kn1, tmp + tmp_slot_elems + i + 1);
+			Mul(ke0, ke0, kn0, all);
+			Mul(ko0, ko0, kn0, all);
+			Mul(ke1, ke1, kn1, all);
+			Mul(ko1, ko1, kn1, all);
+			Cast<T, float, f2bfZero>(lo, ke0, all);
+			Cast<T, float, f2bfOne>(hi, ko0, all);
+			Or((RegTensor<uint16_t>&)outRow, (RegTensor<uint16_t>&)lo, (RegTensor<uint16_t>&)hi, all);
+			DataCopy(k + i * key_dim, outRow, all);
+			Cast<T, float, f2bfZero>(lo, ke1, all);
+			Cast<T, float, f2bfOne>(hi, ko1, all);
+			Or((RegTensor<uint16_t>&)outRow, (RegTensor<uint16_t>&)lo, (RegTensor<uint16_t>&)hi, all);
+			DataCopy(k + (i + 1) * key_dim, outRow, all);
+			if constexpr (ComputeQ) {
+				RegTensor<float> qe0, qo0, qe1, qo1, qn0, qn1, dot0, dot1;
+				DataCopy(qe0, qEvenBuf + i * half_channels);
+				DataCopy(qe1, qEvenBuf + (i + 1) * half_channels);
+				DataCopy(qo0, qOddBuf + i * half_channels);
+				DataCopy(qo1, qOddBuf + (i + 1) * half_channels);
+				DataCopy<float, LoadDist::DIST_BRC_B32>(qn0, tmp + i);
+				DataCopy<float, LoadDist::DIST_BRC_B32>(qn1, tmp + i + 1);
+				if constexpr (Fold) {
+					Muls(qn0, qn0, scale, all);
+					Muls(qn1, qn1, scale, all);
+				}
+				Mul(qe0, qe0, qn0, all);
+				Mul(qo0, qo0, qn0, all);
+				Mul(qe1, qe1, qn1, all);
+				Mul(qo1, qo1, qn1, all);
+				// Empty decay interval. Capture exact FP32 dot before rounding either row.
+				Mul(dot0, qe0, ke0, all);
+				Mul(dot1, qe1, ke1, all);
+				AscendC::Reg::MulAddDst(dot0, qo0, ko0, all);
+				AscendC::Reg::MulAddDst(dot1, qo1, ko1, all);
+				ReduceSum(dot0, dot0, all);
+				ReduceSum(dot1, dot1, all);
+				if constexpr (!Fold) {
+					Muls(dot0, dot0, scale, all);
+					Muls(dot1, dot1, scale, all);
+				}
+				DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(curDiag, dot0, storeDiag, 1);
+				DataCopyUnAlign<float, PostLiteral::POST_MODE_UPDATE>(curDiag, dot1, storeDiag, 1);
+				Cast<T, float, f2bfZero>(lo, qe0, all);
+				Cast<T, float, f2bfOne>(hi, qo0, all);
+				Or((RegTensor<uint16_t>&)outRow, (RegTensor<uint16_t>&)lo, (RegTensor<uint16_t>&)hi, all);
+				DataCopy(q + i * key_dim, outRow, all);
+				Cast<T, float, f2bfZero>(lo, qe1, all);
+				Cast<T, float, f2bfOne>(hi, qo1, all);
+				Or((RegTensor<uint16_t>&)outRow, (RegTensor<uint16_t>&)lo, (RegTensor<uint16_t>&)hi, all);
+				DataCopy(q + (i + 1) * key_dim, outRow, all);
+			}
+		}
+		if constexpr (ComputeQ) {
+			vstas(storeDiag, curDiag, 0, POST_UPDATE);
+		}
+	}
+}
+
 template<bool ComputeQ, bool Fold, typename T>
 __aicore__ inline void NormalizeRows(__ubuf__ T* q, __ubuf__ T* k, __ubuf__ float* tmp,
 	__ubuf__ float* diagonal, float eps, float scale)
@@ -1065,8 +1271,102 @@ __aicore__ inline void NormalizeRows(__ubuf__ T* q, __ubuf__ T* k, __ubuf__ floa
 	}
 }
 
-// Compute -exp(A_log) * softplus(x) in log space. The log1p correction retains
-// small decays. Below -16, log(softplus(x)) rounds to x even when exp(x) underflows.
+// W66 T2: Fused single-VF Split + Softplus for |logAlpha| <= 40 (alpha = exp(logAlpha) finite normal).
+// Cuts 5 slow ops (2 Exp + 2 Ln + Div) to 2 (1 Exp + 1 Ln, 0 Div) and eliminates the SplitSteps UB round-trip.
+template<bool Fp32, typename T>
+__aicore__ inline void SplitSoftplusStepsFast(__ubuf__ T* raw, __ubuf__ float* odd,
+	__ubuf__ float* bias, __ubuf__ float* tmp, __ubuf__ float* total,
+	float logAlpha, float alpha, float spCap, uint16_t valid)
+{
+	__ubuf__ float* even = (__ubuf__ float*)raw;
+	__VEC_SCOPE__ {
+		MaskReg all = CreateMask<uint16_t, MaskPattern::ALL>();
+		RegTensor<float> be, bo, pe, po, zero, threshold, limit, cap;
+		DataCopy<float, LoadDist::DIST_DINTLV_B32>(be, bo, bias);
+		Duplicate(pe, 0.f);
+		Duplicate(po, 0.f);
+		Duplicate(zero, 0.f);
+		Duplicate(threshold, -16.f);
+		Duplicate(limit, 88.72283f);
+		Duplicate(cap, spCap);
+		for (uint16_t i = 0; i < static_cast<uint16_t>(chunk_size); ++i) {
+			RegTensor<float> e, o;
+			if (i < valid) {
+				if constexpr (Fp32) {
+					DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, even + i * key_dim);
+				} else {
+					RegTensor<T> row;
+					DataCopy(row, raw + i * key_dim);
+					Cast<float, T, bf2fZero>(e, row, all);
+					Cast<float, T, bf2fOne>(o, row, all);
+				}
+				Add(e, e, be, all);
+				Add(o, o, bo, all);
+				// Interleave even/odd halves to hide Exp and Ln pipeline latencies (~18 VREGs peak).
+				RegTensor<float> argE, argO, exE, exO, sE, sO, resE, resO;
+				MaskReg smallE, smallO;
+				Compare<float, CMPMODE::LT>(smallE, e, threshold, all);
+				Compare<float, CMPMODE::LT>(smallO, o, threshold, all);
+				Adds(argE, e, logAlpha, all);
+				Adds(argO, o, logAlpha, all);
+				Min(argE, argE, limit, all);
+				Min(argO, argO, limit, all);
+				Abs(exE, e, all);
+				Abs(exO, o, all);
+				Muls(exE, exE, -1.f, all);
+				Muls(exO, exO, -1.f, all);
+				Select(argE, argE, exE, smallE);
+				Select(argO, argO, exO, smallO);
+				Exp(exE, argE, all);
+				Exp(exO, argO, all);
+				Adds(sE, exE, 1.f, all);
+				Adds(sO, exO, 1.f, all);
+				Adds(resE, sE, -1.f, all);
+				Adds(resO, sO, -1.f, all);
+				Sub(resE, exE, resE, all);
+				Sub(resO, exO, resO, all);
+				Muls(argE, exE, -1.f, all);
+				Muls(argO, exO, -1.f, all);
+				Adds(argE, argE, 1.f, all);
+				Adds(argO, argO, 1.f, all);
+				Mul(resE, resE, argE, all);
+				Mul(resO, resO, argO, all);
+				Ln(sE, sE, all);
+				Ln(sO, sO, all);
+				Max(argE, e, zero, all);
+				Max(argO, o, zero, all);
+				Add(sE, sE, resE, all);
+				Add(sO, sO, resO, all);
+				Add(sE, sE, argE, all);
+				Add(sO, sO, argO, all);
+				Min(sE, sE, cap, all);
+				Min(sO, sO, cap, all);
+				Muls(sE, sE, alpha, all);
+				Muls(sO, sO, alpha, all);
+				Select(e, exE, sE, smallE);
+				Select(o, exO, sO, smallO);
+				Muls(e, e, -1.f, all);
+				Muls(o, o, -1.f, all);
+			} else {
+				Duplicate(e, 0.f);
+				Duplicate(o, 0.f);
+			}
+			DataCopy(even + i * half_channels, e, all);
+			DataCopy(odd + i * half_channels, o, all);
+			Add(pe, pe, e, all);
+			Add(po, po, o, all);
+			if (i == chunk_half_rows - 1) {
+				DataCopy(tmp + 2 * tmp_slot_elems, pe, all);
+				DataCopy(tmp + 3 * tmp_slot_elems, po, all);
+			}
+		}
+		DataCopy(total, pe, all);
+		DataCopy(total + half_channels, po, all);
+	}
+}
+
+// Compute -exp(A_log) * softplus(x) in log space (fallback for |logAlpha| > 40).
+// Below -16, log(softplus(x)) rounds to x even when exp(x) underflows.
 template<bool Odd>
 __aicore__ inline void SoftplusSteps(__ubuf__ float* steps, __ubuf__ float* bias,
 	__ubuf__ float* first, __ubuf__ float* total, float logAlpha, uint16_t valid)
@@ -1335,10 +1635,14 @@ template<uint32_t id, bool gate_f32, bool beta_f32, bool varlen, bool tail, bool
 			if (math.gate == GateKind::DirectLog) {
 				SplitSteps<GateKind::DirectLog, gate_f32>(raw, odd, bias, q_sq_sum2, total, 0.f, 0.f);
 			} else if (math.gate == GateKind::Softplus) {
-				SplitSteps<GateKind::Softplus, gate_f32>(raw, odd, bias, q_sq_sum2, total, 0.f, 0.f);
-				AscendC::PipeBarrier<PIPE_V>();
-				SoftplusSteps<false>((__ubuf__ float*)g_ub[id], bias, q_sq_sum2 + 2 * tmp_slot_elems, total, a, valid_rows);
-				SoftplusSteps<true>(odd, bias, q_sq_sum2 + 3 * tmp_slot_elems, total + half_channels, a, valid_rows);
+				if (softplus_fast_) {
+					SplitSoftplusStepsFast<gate_f32>(raw, odd, bias, q_sq_sum2, total, a, softplus_alpha_, softplus_cap_, valid_rows);
+				} else {
+					SplitSteps<GateKind::Softplus, gate_f32>(raw, odd, bias, q_sq_sum2, total, 0.f, 0.f);
+					AscendC::PipeBarrier<PIPE_V>();
+					SoftplusSteps<false>((__ubuf__ float*)g_ub[id], bias, q_sq_sum2 + 2 * tmp_slot_elems, total, a, valid_rows);
+					SoftplusSteps<true>(odd, bias, q_sq_sum2 + 3 * tmp_slot_elems, total + half_channels, a, valid_rows);
+				}
 			} else {
 				SplitSteps<GateKind::BoundedSigmoid, gate_f32>(raw, odd, bias, q_sq_sum2, total, a, gate_scale);
 			}
@@ -1347,10 +1651,18 @@ template<uint32_t id, bool gate_f32, bool beta_f32, bool varlen, bool tail, bool
 			} else {
 				PrepareBeta<beta_f32, false>(b_ub[id], beta);
 			}
+			if (valid_rows < chunk_size) {
+				FixTailBetaF32(beta_ub, (float)valid_rows);
+			}
+			// Run CheckAnchors before NormalizeRowsFused when math.norm is true so V_S(id)
+			// hides completely behind NormalizeRowsFused + StorePrepareCache.
+			AscendC::PipeBarrier<PIPE_V>();
+			CheckAnchors<ComputeQ, Policy>(q_sq_sum2, total, q, k, beta, queryScale, diagonal_[id], math);
+			AscendC::SetFlag<AscendC::HardEvent::V_S>(id);
 			if (math.norm) {
 				// Fold only in the original VF. A large scale can overflow the
 				// reciprocal norm even when the scaled normalized query is finite.
-				NormalizeRows<ComputeQ, false>(q, k, q_sq_sum2, diagonal_[id], epsilon, queryScale);
+				NormalizeRowsFused<ComputeQ, false>(q, k, qq2_ub, kk2_ub, q_sq_sum2, diagonal_[id], epsilon, queryScale);
 			}
 		} else {
 			// Keep the original fused preparation VF isolated from runtime math.
@@ -1741,13 +2053,10 @@ template<uint32_t id, bool gate_f32, bool beta_f32, bool varlen, bool tail, bool
 				}
 			}
 		}
-		if (valid_rows < chunk_size) {
-			FixTailBetaF32(beta_ub, (float)valid_rows);
-		}
-		if constexpr (Policy::kGuard) {
-			AscendC::PipeBarrier<PIPE_V>();
-			CheckAnchors<ComputeQ, Policy>(q_sq_sum2, (__ubuf__ float*)gamma_ub, (__ubuf__ T*)q_ub[id],
-				(__ubuf__ T*)k_ub[id], (__ubuf__ float*)beta_ub, queryScale, diagonal_[id], {Gate(), Normalize(), ActivateBeta()});
+		if constexpr (!Policy::kGuard) {
+			if (valid_rows < chunk_size) {
+				FixTailBetaF32(beta_ub, (float)valid_rows);
+			}
 		}
 		if constexpr (ComputeQ && !FoldQueryScale) {
 			if constexpr (!Policy::kGuard) {
@@ -2034,8 +2343,7 @@ template<uint32_t id, bool ComputeQ>
 		const bool save = ComputeQ && activation_cache_.gk != nullptr && row < seq_len;
 		const bool saveFast = save && (seq_len > 1);
 		if constexpr (Policy::kGuard) {
-			AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
-			AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
+			AscendC::WaitFlag<AscendC::HardEvent::V_S>(id);
 			auto tmp = Ub(KdaAddrV(tmp_ub[id])).template ReinterpretCast<float>();
 			repaired_[id] = !(tmp.GetValue(4 * tmp_slot_elems) <= 0.f);
 			if (repaired_[id]) {

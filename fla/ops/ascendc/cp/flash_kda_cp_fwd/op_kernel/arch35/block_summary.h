@@ -21,7 +21,7 @@ constexpr uint32_t kWidth = 2 * kDim;                   // 256
 constexpr uint32_t kLaneRows = kDim / 2;                // 64
 constexpr uint32_t kKiB = 1024;
 
-// Cross-core flags (isolated within KcpBlockSummary64).
+// Cross-core flags (isolated within KcpBlockSummary64, mode 4 supports 0..7).
 enum Flag : uint16_t {
     kSReady = 0,
     kMergeReady = 1,
@@ -30,11 +30,14 @@ enum Flag : uint16_t {
     kZReady = 4,
     kDsReady = 5,
     kFlagAck = 6,
+    kZ0Ready = 7,       // W66 T1.2: AIV -> Cube chunk-0 Z0 + K0' ready (MTE3 FIFO order)
 };
 
-// Cube L1 layout (total 272 KiB / 512 KiB).
+// Cube L1 layout (total 272 KiB / 512 KiB; unchanged total footprint).
 constexpr uint32_t kSL1 = 0;                            // [128, 256] BF16 NZ (64 KiB; E is first 32 KiB)
-constexpr uint32_t kZ64L1 = 64 * kKiB;                  // [64, 256]  BF16 NZ (32 KiB)
+constexpr uint32_t kZ64L1 = 64 * kKiB;                  // [2 x 32, 256] BF16 NZ (32 KiB: Z0 | Z1)
+constexpr uint32_t kZ0L1 = kZ64L1;                      // [32, 256]  BF16 NZ (16 KiB)
+constexpr uint32_t kZ1L1 = kZ64L1 + 16 * kKiB;          // [32, 256]  BF16 NZ (16 KiB)
 constexpr uint32_t kM10L1 = 96 * kKiB;                  // [32, 32]   BF16 NZ (2 KiB)
 constexpr uint32_t kBankBaseL1 = 112 * kKiB;            // 2 banks x 80 KiB (112..272 KiB)
 constexpr uint32_t kBankStrideL1 = 80 * kKiB;
@@ -42,7 +45,9 @@ constexpr uint32_t kBankOffWU0 = 0;                     // [32, 256]  BF16 NZ (1
 constexpr uint32_t kBankOffK0 = 16 * kKiB;              // [32, 128]  BF16 NZ (8 KiB)
 constexpr uint32_t kBankOffW1 = 24 * kKiB;              // [32, 128]  BF16 NZ (8 KiB)
 constexpr uint32_t kBankOffW64 = 32 * kKiB;             // [64, 128]  BF16 NZ (16 KiB: W0; W1')
-constexpr uint32_t kBankOffK64 = 48 * kKiB;             // [64, 128]  BF16 NZ (16 KiB: K0'; K1)
+constexpr uint32_t kBankOffK64 = 48 * kKiB;             // [2 x 32, 128] BF16 NZ (16 KiB: K0' | K1)
+constexpr uint32_t kBankOffK0p = kBankOffK64;           // [32, 128]  BF16 NZ (8 KiB: K0')
+constexpr uint32_t kBankOffK1 = kBankOffK64 + 8 * kKiB; // [32, 128]  BF16 NZ (8 KiB: K1)
 
 // Cube L0C layout (total 256 KiB / 256 KiB, all 4 buffers disjoint).
 constexpr uint32_t kM10L0c = 0;                         // [32, 32]   FP32 (4 KiB)
@@ -126,13 +131,11 @@ __aicore__ inline void PrefetchPairL1(GM_ADDR cacheBase, uint32_t head, uint32_t
         DataCopy(L1b<bfloat16_t>(base + kBankOffW1), w1Gm,
                  Nd2NzParams{1, static_cast<uint16_t>(kRows), static_cast<uint16_t>(kDim), 0,
                              static_cast<uint16_t>(kDim), static_cast<uint16_t>(kRows), 1, 0});
-        // Place W0 directly in rows 0..31 of W64 [64, 128] NZ, and K1 in rows 32..63 of K64 [64, 128] NZ.
+        // Place W0 in rows 0..31 of W64 [64, 128] NZ, and K1 as contiguous [32, 128] NZ at kBankOffK1.
         DataCopy(L1b<bfloat16_t>(base + kBankOffW64), w0Gm,
                  Nd2NzParams{1, static_cast<uint16_t>(kRows), static_cast<uint16_t>(kDim), 0,
                              static_cast<uint16_t>(kDim), static_cast<uint16_t>(kPairRows), 1, 0});
-        DataCopy(L1b<bfloat16_t>(base + kBankOffK64 + kRows * 16 * sizeof(bfloat16_t)), k1Gm,
-                 DataCopyParams{static_cast<uint16_t>(kDim / 16), static_cast<uint16_t>(kRows),
-                                0, static_cast<uint16_t>(kRows)});
+        DataCopy(L1b<bfloat16_t>(base + kBankOffK1), k1Gm, kRows * kDim);
     }
 }
 
@@ -199,13 +202,16 @@ __aicore__ __attribute__((noinline)) void Run(
     cfg.Init();
 
     const auto a0 = L0a<bfloat16_t>(0);
+    const auto a1 = L0a<bfloat16_t>(8 * kKiB);
     const auto b0 = L0b<bfloat16_t>(0);
+    const auto b1 = L0b<bfloat16_t>(16 * kKiB);
     const auto m10L0c = L0c<float>(kM10L0c);
     const auto p1L0c = L0c<float>(kP1L0c);
     const auto wsL0c = L0c<float>(kWsL0c);
     const auto dsL0c = L0c<float>(kDsL0c);
     const auto sL1 = L1b<bfloat16_t>(kSL1);
-    const auto zL1 = L1b<bfloat16_t>(kZ64L1);
+    const auto z0L1 = L1b<bfloat16_t>(kZ0L1);
+    const auto z1L1 = L1b<bfloat16_t>(kZ1L1);
     const auto m10L1 = L1b<bfloat16_t>(kM10L1);
 
     DataCopyCO12DstParams fixM10;
@@ -241,13 +247,13 @@ __aicore__ __attribute__((noinline)) void Run(
     MmadParams mmP1{kRows, kWidth, kRows, 0, false, true}; mmP1.disableGemv = true;
     MmadParams mmWs64Full{kPairRows, kWidth, kDim, 0, false, true}; mmWs64Full.disableGemv = true;
     MmadParams mmWs32Full{kRows, kWidth, kDim, 0, false, true}; mmWs32Full.disableGemv = true;
-    MmadParams mmDs64Full{kDim, kWidth, kPairRows, 0, false, true}; mmDs64Full.disableGemv = true;
     MmadParams mmDs32Full{kDim, kWidth, kRows, 0, false, true}; mmDs32Full.disableGemv = true;
+    MmadParams mmDs32FullAcc{kDim, kWidth, kRows, 0, false, false}; mmDs32FullAcc.disableGemv = true;
 
     MmadParams mmWs64E{kPairRows, kDim, kDim, 0, false, true}; mmWs64E.disableGemv = true;
     MmadParams mmWs32E{kRows, kDim, kDim, 0, false, true}; mmWs32E.disableGemv = true;
-    MmadParams mmDs64E{kDim, kDim, kPairRows, 0, false, true}; mmDs64E.disableGemv = true;
     MmadParams mmDs32E{kDim, kDim, kRows, 0, false, true}; mmDs32E.disableGemv = true;
+    MmadParams mmDs32EAcc{kDim, kDim, kRows, 0, false, false}; mmDs32EAcc.disableGemv = true;
 
     const uint32_t end = headEnd != 0U ? headEnd : p.heads;
     uint32_t headIter = 0;
@@ -305,21 +311,19 @@ __aicore__ __attribute__((noinline)) void Run(
                 mActive = (flagGm.GetValue(0) | flagGm.GetValue(16)) != 0U;
                 pendingCheck = false;
             }
-            if (count == 2) {
-                WaitLanes<kBlockReady>();
-            }
-
             // Step 3: WS = W @ S -> UB.
+            // Preload S into L0B while AIV finishes MergeW1AndPublish (kBlockReady only gates W1').
             WaitFlag<HardEvent::M_MTE1>(0);
-            if (count == 2) {
-                LoadData(a0, L1b<bfloat16_t>(base + kBankOffW64), LoadData2DParamsV2{0, 0, 4, 8, 4, 4, false, 0});
-            } else {
-                LoadData(a0, L1b<bfloat16_t>(base + kBankOffWU0), LoadData2DParamsV2{0, 0, 2, 8, 2, 2, false, 0});
-            }
             if (mActive) {
                 LoadData(b0, sL1, LoadData2DParamsV2{0, 0, 8, 16, 8, 16, true, 0});
             } else {
                 LoadData(b0, sL1, LoadData2DParamsV2{0, 0, 8, 8, 8, 8, true, 0});
+            }
+            if (count == 2) {
+                WaitLanes<kBlockReady>();
+                LoadData(a0, L1b<bfloat16_t>(base + kBankOffW64), LoadData2DParamsV2{0, 0, 4, 8, 4, 4, false, 0});
+            } else {
+                LoadData(a0, L1b<bfloat16_t>(base + kBankOffWU0), LoadData2DParamsV2{0, 0, 2, 8, 2, 2, false, 0});
             }
             SetFlag<HardEvent::MTE1_M>(0);
             WaitFlag<HardEvent::MTE1_M>(0);
@@ -354,29 +358,46 @@ __aicore__ __attribute__((noinline)) void Run(
             SetFlag<HardEvent::FIX_M>(2);
             SendLanes<kWsReady>();
 
-            // Step 4: Wait Z in L1; compute dS = K^T @ Z -> UB.
-            WaitLanes<kZReady>();
-            WaitFlag<HardEvent::M_MTE1>(0);
+            // Step 4: dS = K0'^T @ Z0 + K1^T @ Z1 -> UB (overlapped with AIV Z1 & Prefetch).
             const uint16_t nBlocks = mActive ? 16 : 8;
             if (count == 2) {
-                LoadData(a0, L1b<bfloat16_t>(base + kBankOffK64), LoadData2DParamsV2{0, 0, 4, 8, 4, 8, true, 0});
-                LoadData(b0, zL1, LoadData2DParamsV2{0, 0, 4, nBlocks, 4, nBlocks, true, 0});
-            } else {
-                LoadData(a0, L1b<bfloat16_t>(base + kBankOffK0), LoadData2DParamsV2{0, 0, 2, 8, 2, 8, true, 0});
-                LoadData(b0, zL1, LoadData2DParamsV2{0, 0, 2, nBlocks, 2, nBlocks, true, 0});
-            }
-            SetFlag<HardEvent::MTE1_MTE2>(b);
-            SetFlag<HardEvent::MTE1_M>(0);
-            WaitFlag<HardEvent::MTE1_M>(0);
+                WaitFlag<HardEvent::M_MTE1>(0);
+                // K1 is already in L1 since PrefetchPairL1; preload into L0A[8..16 KiB) ahead of kZ0Ready.
+                LoadData(a1, L1b<bfloat16_t>(base + kBankOffK1), LoadData2DParamsV2{0, 0, 2, 8, 2, 8, true, 0});
+                // MTE3 FIFO guarantees K0' (Stage 2b) lands in L1 before kZ0Ready.
+                WaitLanes<kZ0Ready>();
+                LoadData(a0, L1b<bfloat16_t>(base + kBankOffK0p), LoadData2DParamsV2{0, 0, 2, 8, 2, 8, true, 0});
+                SetFlag<HardEvent::MTE1_MTE2>(b);
+                LoadData(b0, z0L1, LoadData2DParamsV2{0, 0, 2, nBlocks, 2, nBlocks, true, 0});
+                SetFlag<HardEvent::MTE1_M>(0);
+                WaitFlag<HardEvent::MTE1_M>(0);
 
-            WaitFlag<HardEvent::FIX_M>(3);
-            if (mActive) {
-                Mmad(dsL0c, a0, b0, count == 2 ? mmDs64Full : mmDs32Full);
+                WaitFlag<HardEvent::FIX_M>(3);
+                Mmad(dsL0c, a0, b0, mActive ? mmDs32Full : mmDs32E);
+
+                // Overlap AIV Z1 publish with dS_0 MAC; b1 [16..32 KiB) & a1 [8..16 KiB) are disjoint from a0/b0.
+                WaitLanes<kZReady>();
+                LoadData(b1, z1L1, LoadData2DParamsV2{0, 0, 2, nBlocks, 2, nBlocks, true, 0});
+                SetFlag<HardEvent::MTE1_M>(1);
+                WaitFlag<HardEvent::MTE1_M>(1);
+
+                Mmad(dsL0c, a1, b1, mActive ? mmDs32FullAcc : mmDs32EAcc);
+                SetFlag<HardEvent::M_MTE1>(0);
+                SetFlag<HardEvent::M_FIX>(3);
             } else {
-                Mmad(dsL0c, a0, b0, count == 2 ? mmDs64E : mmDs32E);
+                WaitLanes<kZReady>();
+                WaitFlag<HardEvent::M_MTE1>(0);
+                LoadData(a0, L1b<bfloat16_t>(base + kBankOffK0), LoadData2DParamsV2{0, 0, 2, 8, 2, 8, true, 0});
+                LoadData(b0, z0L1, LoadData2DParamsV2{0, 0, 2, nBlocks, 2, nBlocks, true, 0});
+                SetFlag<HardEvent::MTE1_MTE2>(b);
+                SetFlag<HardEvent::MTE1_M>(0);
+                WaitFlag<HardEvent::MTE1_M>(0);
+
+                WaitFlag<HardEvent::FIX_M>(3);
+                Mmad(dsL0c, a0, b0, mActive ? mmDs32Full : mmDs32E);
+                SetFlag<HardEvent::M_MTE1>(0);
+                SetFlag<HardEvent::M_FIX>(3);
             }
-            SetFlag<HardEvent::M_MTE1>(0);
-            SetFlag<HardEvent::M_FIX>(3);
 
             WaitFlag<HardEvent::M_FIX>(3);
             Fixpipe<float, float, kFixRowMajorUb>(Ub<float>(kDsUb), dsL0c, mActive ? fixDsFull : fixDsE);
@@ -521,37 +542,26 @@ __aicore__ inline void InitState(uint32_t lane)
     PackStateToL1(lane);
 }
 
-__aicore__ inline void MergeAndPublish(uint32_t bank, uint32_t lane)
+// W66 T1.2 (Wave 58 Opt #2 Stage 2a): compute d64 + d1Tiles + W1' and publish W1' immediately
+// so Cube starts WS = W64 @ S while AIV computes U1' + K0' in parallel.
+__aicore__ inline void MergeW1AndPublish(uint32_t bank, uint32_t lane)
 {
     constexpr uint16_t stripe = 16;
     auto w1 = TileUb<bfloat16_t>(kW1Ub, kHalfRows * kDim);
-    auto u1 = TileUb<bfloat16_t>(kU1Ub, kHalfRows * kDim);
     auto p1 = TileUb<float>(kP1Ub, kHalfRows * kWidth);
     auto w1pPack = TileUb<bfloat16_t>(kW1pPackUb, kHalfRows * kDim);
-    auto k0 = TileUb<bfloat16_t>(kK0Ub, kRows * kLaneRows);
     auto d0 = TileUb<float>(kD0Ub, kDim);
     auto d1 = TileUb<float>(kD1Ub, kDim);
     auto d64 = TileUb<float>(kD64Ub, kDim);
-    auto d1Tiles = TileUb<float>(kD1TileUb, 4 * 128);
+    auto d1Tiles = TileUb<float>(kD1TileUb, 128);
 
     auto* w1Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(w1.GetPhyAddr());
-    auto* u1Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(u1.GetPhyAddr());
     auto* p1Ub = reinterpret_cast<__ubuf__ float*>(p1.GetPhyAddr());
     auto* w1pUb = reinterpret_cast<__ubuf__ bfloat16_t*>(w1pPack.GetPhyAddr());
-    auto* k0Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(k0.GetPhyAddr());
     auto* d0Ub = reinterpret_cast<__ubuf__ float*>(d0.GetPhyAddr());
     auto* d1Ub = reinterpret_cast<__ubuf__ float*>(d1.GetPhyAddr());
     auto* d64Ub = reinterpret_cast<__ubuf__ float*>(d64.GetPhyAddr());
     auto* d1TileUb = reinterpret_cast<__ubuf__ float*>(d1Tiles.GetPhyAddr());
-
-    // Prepare all 4 stripe tiles of d1 before entering single fused vector pass.
-    for (uint32_t s = 0; s < 4; ++s) {
-        const uint32_t dOff = lane * kLaneRows + s * stripe;
-        for (uint32_t r = 0; r < 8; ++r) {
-            DataCopy(d1Tiles[s * 128 + r * stripe], d1[dOff], stripe);
-        }
-    }
-    PipeBarrier<PIPE_V>();
 
     __VEC_SCOPE__ {
         MaskReg fp32 = CreateMask<float, MaskPattern::ALL>();
@@ -562,10 +572,12 @@ __aicore__ inline void MergeAndPublish(uint32_t bank, uint32_t lane)
         Mul(d64Even, d0Even, d1Even, fp32);
         Mul(d64Odd, d0Odd, d1Odd, fp32);
         DataCopy<float, StoreDist::DIST_INTLV_B32>(d64Ub, d64Even, d64Odd, fp32);
+        DataCopy(d1TileUb, d1Even, fp32);
+        DataCopy(d1TileUb + 64, d1Odd, fp32);
 
         for (uint16_t row = 0; row < static_cast<uint16_t>(kHalfRows); ++row) {
-            RegTensor<bfloat16_t> wVec, uVec, lo, hi;
-            RegTensor<float> wEven, wOdd, uEven, uOdd, pEven, pOdd;
+            RegTensor<bfloat16_t> wVec, lo, hi;
+            RegTensor<float> wEven, wOdd, pEven, pOdd;
 
             DataCopy(wVec, w1Ub + row * kDim);
             Cast<float, bfloat16_t, bf2fZero>(wEven, wVec, bf16);
@@ -582,6 +594,40 @@ __aicore__ inline void MergeAndPublish(uint32_t bank, uint32_t lane)
                reinterpret_cast<RegTensor<uint16_t>&>(hi), bf16);
             DataCopy<bfloat16_t, MicroAPI::DataCopyMode::DATA_BLOCK_COPY>(
                 w1pUb + row * stripe, lo, kHalfRows, bf16);
+        }
+    }
+
+    SetFlag<HardEvent::V_MTE3>(0);
+    WaitFlag<HardEvent::V_MTE3>(0);
+
+    const uint32_t base = kBankBaseL1 + bank * kBankStrideL1;
+    auto w64L1 = L1b(base + kBankOffW64).ReinterpretCast<bfloat16_t>();
+    DataCopy(w64L1[(kRows + lane * kHalfRows) * stripe], w1pPack,
+             DataCopyParams{kDim / stripe, kHalfRows, 0, kPairRows - kHalfRows});
+}
+
+// W66 T1.2 (Wave 58 Opt #2 Stage 2b): compute U1' + K0' in parallel with Cube WS,
+// and publish K0' as a single contiguous 4 KiB burst (MTE3 FIFO orders K0' ahead of kZ0Ready).
+__aicore__ inline void MergeU1AndK0AndPublish(uint32_t bank, uint32_t lane)
+{
+    constexpr uint16_t stripe = 16;
+    auto u1 = TileUb<bfloat16_t>(kU1Ub, kHalfRows * kDim);
+    auto p1 = TileUb<float>(kP1Ub, kHalfRows * kWidth);
+    auto k0 = TileUb<bfloat16_t>(kK0Ub, kRows * kLaneRows);
+    auto d1Tiles = TileUb<float>(kD1TileUb, 128);
+
+    auto* u1Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(u1.GetPhyAddr());
+    auto* p1Ub = reinterpret_cast<__ubuf__ float*>(p1.GetPhyAddr());
+    auto* k0Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(k0.GetPhyAddr());
+    auto* d1TileUb = reinterpret_cast<__ubuf__ float*>(d1Tiles.GetPhyAddr());
+
+    __VEC_SCOPE__ {
+        MaskReg fp32 = CreateMask<float, MaskPattern::ALL>();
+        MaskReg bf16 = CreateMask<bfloat16_t, MaskPattern::ALL>();
+
+        for (uint16_t row = 0; row < static_cast<uint16_t>(kHalfRows); ++row) {
+            RegTensor<bfloat16_t> uVec, lo, hi;
+            RegTensor<float> uEven, uOdd, pEven, pOdd;
 
             DataCopy(uVec, u1Ub + row * kDim);
             Cast<float, bfloat16_t, bf2fZero>(uEven, uVec, bf16);
@@ -597,9 +643,11 @@ __aicore__ inline void MergeAndPublish(uint32_t bank, uint32_t lane)
             DataCopy(u1Ub + row * kDim, lo, bf16);
         }
 
+        const uint32_t laneBlkOff = lane * 32U;
         for (uint16_t s = 0; s < 4; ++s) {
             RegTensor<float> scEven, scOdd;
-            DataCopy<float, LoadDist::DIST_DINTLV_B32>(scEven, scOdd, d1TileUb + s * 128);
+            DataCopy<float, LoadDist::DIST_BLK>(scEven, d1TileUb + laneBlkOff + s * 8);
+            DataCopy<float, LoadDist::DIST_BLK>(scOdd, d1TileUb + 64 + laneBlkOff + s * 8);
             for (uint16_t blk = 0; blk < 4; ++blk) {
                 RegTensor<bfloat16_t> x, lo, hi;
                 RegTensor<float> even, odd;
@@ -623,32 +671,28 @@ __aicore__ inline void MergeAndPublish(uint32_t bank, uint32_t lane)
     WaitFlag<HardEvent::V_MTE3>(0);
 
     const uint32_t base = kBankBaseL1 + bank * kBankStrideL1;
-    auto w64L1 = L1b(base + kBankOffW64).ReinterpretCast<bfloat16_t>();
-    DataCopy(w64L1[(kRows + lane * kHalfRows) * stripe], w1pPack,
-             DataCopyParams{kDim / stripe, kHalfRows, 0, kPairRows - kHalfRows});
-
-    auto k64L1 = L1b(base + kBankOffK64).ReinterpretCast<bfloat16_t>();
-    DataCopy(k64L1[lane * 4 * kPairRows * stripe], k0,
-             DataCopyParams{4, kRows, 0, kRows});
+    auto k0pL1 = L1b(base + kBankOffK0p).ReinterpretCast<bfloat16_t>();
+    DataCopy(k0pL1[lane * 4 * kRows * stripe], k0, 4 * kRows * stripe);
 }
 
 template<bool MActive>
-__aicore__ inline void ComputeZAndPublish(uint32_t count, uint32_t lane)
+__aicore__ inline void ComputeZChunkAndPublish(uint32_t chunkIdx, uint32_t lane)
 {
     constexpr uint16_t stripe = 16;
     constexpr uint16_t bf16PerReg = 128;
     constexpr uint32_t activeCols = MActive ? kWidth : kDim;
-    const uint32_t zStride = count == 2 ? kPairRows : kRows;
+    const uint32_t wsOff = kWsUb + chunkIdx * kHalfRows * activeCols * sizeof(float);
+    const uint32_t uOff = chunkIdx == 0U ? kU0Ub : kU1Ub;
+    const uint32_t packOff = kPackUb + chunkIdx * kHalfRows * activeCols * sizeof(bfloat16_t);
+    const uint32_t dstL1Off = chunkIdx == 0U ? kZ0L1 : kZ1L1;
 
-    auto ws = TileUb<float>(kWsUb, count * kHalfRows * activeCols);
-    auto u0 = TileUb<bfloat16_t>(kU0Ub, kHalfRows * kDim);
-    auto u1 = TileUb<bfloat16_t>(kU1Ub, kHalfRows * kDim);
-    auto zPack = TileUb<bfloat16_t>(kPackUb, count * kHalfRows * activeCols);
+    auto ws = TileUb<float>(wsOff, kHalfRows * activeCols);
+    auto u = TileUb<bfloat16_t>(uOff, kHalfRows * kDim);
+    auto zPack = TileUb<bfloat16_t>(packOff, kHalfRows * activeCols);
 
     auto* wsUb = reinterpret_cast<__ubuf__ float*>(ws.GetPhyAddr());
-    auto* u0Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(u0.GetPhyAddr());
-    auto* u1Ub = reinterpret_cast<__ubuf__ bfloat16_t*>(u1.GetPhyAddr());
-    auto* dstUb = reinterpret_cast<__ubuf__ bfloat16_t*>(zPack.GetPhyAddr());
+    auto* uBase = reinterpret_cast<__ubuf__ bfloat16_t*>(u.GetPhyAddr());
+    auto* packBase = reinterpret_cast<__ubuf__ bfloat16_t*>(zPack.GetPhyAddr());
 
     __VEC_SCOPE__ {
         MaskReg fp32 = CreateMask<float, MaskPattern::ALL>();
@@ -657,56 +701,48 @@ __aicore__ inline void ComputeZAndPublish(uint32_t count, uint32_t lane)
         if constexpr (MActive) {
             Duplicate(zero, 0.0f);
         }
-        for (uint16_t c = 0; c < static_cast<uint16_t>(count); ++c) {
-            __ubuf__ bfloat16_t* uBase = c == 0 ? u0Ub : u1Ub;
-            __ubuf__ float* wsBase = wsUb + c * kHalfRows * activeCols;
-            __ubuf__ bfloat16_t* packBase = dstUb + c * kHalfRows * activeCols;
-            for (uint16_t row = 0; row < static_cast<uint16_t>(kHalfRows); ++row) {
-                // Block 0: E cols 0..127 -> U - WS
-                {
-                    RegTensor<float> wsEven, wsOdd, uEven, uOdd;
-                    RegTensor<bfloat16_t> uVec, lo, hi;
-                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(wsEven, wsOdd, wsBase + row * activeCols);
-                    DataCopy(uVec, uBase + row * kDim);
-                    Cast<float, bfloat16_t, bf2fZero>(uEven, uVec, bf16);
-                    Cast<float, bfloat16_t, bf2fOne>(uOdd, uVec, bf16);
-                    Sub(wsEven, uEven, wsEven, fp32);
-                    Sub(wsOdd, uOdd, wsOdd, fp32);
-                    Cast<bfloat16_t, float, f2bfZero>(lo, wsEven, fp32);
-                    Cast<bfloat16_t, float, f2bfOne>(hi, wsOdd, fp32);
-                    Or(reinterpret_cast<RegTensor<uint16_t>&>(lo),
-                       reinterpret_cast<RegTensor<uint16_t>&>(lo),
-                       reinterpret_cast<RegTensor<uint16_t>&>(hi), bf16);
-                    DataCopy<bfloat16_t, MicroAPI::DataCopyMode::DATA_BLOCK_COPY>(
-                        packBase + row * stripe, lo, kHalfRows, bf16);
-                }
-                if constexpr (MActive) {
-                    RegTensor<float> wsEven, wsOdd;
-                    RegTensor<bfloat16_t> lo, hi;
-                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(
-                        wsEven, wsOdd, wsBase + row * kWidth + bf16PerReg);
-                    Sub(wsEven, zero, wsEven, fp32);
-                    Sub(wsOdd, zero, wsOdd, fp32);
-                    Cast<bfloat16_t, float, f2bfZero>(lo, wsEven, fp32);
-                    Cast<bfloat16_t, float, f2bfOne>(hi, wsOdd, fp32);
-                    Or(reinterpret_cast<RegTensor<uint16_t>&>(lo),
-                       reinterpret_cast<RegTensor<uint16_t>&>(lo),
-                       reinterpret_cast<RegTensor<uint16_t>&>(hi), bf16);
-                    DataCopy<bfloat16_t, MicroAPI::DataCopyMode::DATA_BLOCK_COPY>(
-                        packBase + kHalfRows * bf16PerReg + row * stripe, lo, kHalfRows, bf16);
-                }
+        for (uint16_t row = 0; row < static_cast<uint16_t>(kHalfRows); ++row) {
+            // Block 0: E cols 0..127 -> U - WS
+            {
+                RegTensor<float> wsEven, wsOdd, uEven, uOdd;
+                RegTensor<bfloat16_t> uVec, lo, hi;
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(wsEven, wsOdd, wsUb + row * activeCols);
+                DataCopy(uVec, uBase + row * kDim);
+                Cast<float, bfloat16_t, bf2fZero>(uEven, uVec, bf16);
+                Cast<float, bfloat16_t, bf2fOne>(uOdd, uVec, bf16);
+                Sub(wsEven, uEven, wsEven, fp32);
+                Sub(wsOdd, uOdd, wsOdd, fp32);
+                Cast<bfloat16_t, float, f2bfZero>(lo, wsEven, fp32);
+                Cast<bfloat16_t, float, f2bfOne>(hi, wsOdd, fp32);
+                Or(reinterpret_cast<RegTensor<uint16_t>&>(lo),
+                   reinterpret_cast<RegTensor<uint16_t>&>(lo),
+                   reinterpret_cast<RegTensor<uint16_t>&>(hi), bf16);
+                DataCopy<bfloat16_t, MicroAPI::DataCopyMode::DATA_BLOCK_COPY>(
+                    packBase + row * stripe, lo, kHalfRows, bf16);
+            }
+            if constexpr (MActive) {
+                RegTensor<float> wsEven, wsOdd;
+                RegTensor<bfloat16_t> lo, hi;
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(
+                    wsEven, wsOdd, wsUb + row * kWidth + bf16PerReg);
+                Sub(wsEven, zero, wsEven, fp32);
+                Sub(wsOdd, zero, wsOdd, fp32);
+                Cast<bfloat16_t, float, f2bfZero>(lo, wsEven, fp32);
+                Cast<bfloat16_t, float, f2bfOne>(hi, wsOdd, fp32);
+                Or(reinterpret_cast<RegTensor<uint16_t>&>(lo),
+                   reinterpret_cast<RegTensor<uint16_t>&>(lo),
+                   reinterpret_cast<RegTensor<uint16_t>&>(hi), bf16);
+                DataCopy<bfloat16_t, MicroAPI::DataCopyMode::DATA_BLOCK_COPY>(
+                    packBase + kHalfRows * bf16PerReg + row * stripe, lo, kHalfRows, bf16);
             }
         }
     }
     SetFlag<HardEvent::V_MTE3>(0);
     WaitFlag<HardEvent::V_MTE3>(0);
 
-    auto zL1 = L1b(kZ64L1).ReinterpretCast<bfloat16_t>();
-    const DataCopyParams write{activeCols / stripe, kHalfRows, 0, static_cast<uint16_t>(zStride - kHalfRows)};
+    auto zL1 = L1b(dstL1Off).ReinterpretCast<bfloat16_t>();
+    const DataCopyParams write{activeCols / stripe, kHalfRows, 0, static_cast<uint16_t>(kRows - kHalfRows)};
     DataCopy(zL1[(lane * kHalfRows) * stripe], zPack, write);
-    if (count == 2) {
-        DataCopy(zL1[(kRows + lane * kHalfRows) * stripe], zPack[kHalfRows * activeCols], write);
-    }
 }
 
 template<bool PublishNext, bool MActive, bool TrackMMax>
@@ -812,6 +848,7 @@ __aicore__ inline void ExportState(GM_ADDR state, uint32_t lane)
 {
     GlobalTensor<float> outGm;
     outGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(state));
+    outGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
     PipeBarrier<PIPE_ALL>();
     DataCopy(outGm[lane * kLaneRows * kWidth], TileUb<float>(kSUb, kLaneRows * kWidth), kLaneRows * kWidth);
     PipeBarrier<PIPE_ALL>();
@@ -838,6 +875,8 @@ __aicore__ __attribute__((noinline)) void Run(
         bool mActive = true;
 
         InitState(lane);
+        SetFlag<HardEvent::MTE3_V>(1);  // protects kPackUb reuse after PackStateToL1
+        SetFlag<HardEvent::MTE3_V>(2);  // protects kW1pPackUb reuse across pairs
         SendCube<kSReady>();
 
         const uint32_t count0 = chunks > 1 ? 2U : 1U;
@@ -853,22 +892,40 @@ __aicore__ __attribute__((noinline)) void Run(
             WaitFlag<HardEvent::MTE2_V>(0);
             if (count == 2) {
                 WaitCube<kMergeReady>();
-                MergeAndPublish(b, lane);
+                WaitFlag<HardEvent::MTE3_V>(2);
+                MergeW1AndPublish(b, lane);
+                SetFlag<HardEvent::MTE3_V>(2);
                 SendCube<kBlockReady>();
+                // Stage 2b overlaps with Cube WS = W64 @ S.
+                MergeU1AndK0AndPublish(b, lane);
+                SetFlag<HardEvent::MTE3_MTE2>(0);
             } else {
                 DataCopy(TileUb<float>(kD64Ub, kDim), TileUb<float>(kD0Ub, kDim), kDim);
                 PipeBarrier<PIPE_V>();
             }
 
             WaitCube<kWsReady>();
+            WaitFlag<HardEvent::MTE3_V>(1);
             if (mActive) {
-                ComputeZAndPublish<true>(count, lane);
+                ComputeZChunkAndPublish<true>(0U, lane);
+                if (count == 2) {
+                    SendCube<kZ0Ready>();
+                    ComputeZChunkAndPublish<true>(1U, lane);
+                }
             } else {
-                ComputeZAndPublish<false>(count, lane);
+                ComputeZChunkAndPublish<false>(0U, lane);
+                if (count == 2) {
+                    SendCube<kZ0Ready>();
+                    ComputeZChunkAndPublish<false>(1U, lane);
+                }
             }
+            SetFlag<HardEvent::MTE3_V>(1);
             SendCube<kZReady>();
 
-            // Prefetch pair + 1 into UB while Cube computes dS = K^T @ Z.
+            if (count == 2) {
+                WaitFlag<HardEvent::MTE3_MTE2>(0);
+            }
+            // Prefetch pair + 1 into UB while Cube finishes dS_1 + Fixpipe(dS).
             if (!isLast) {
                 SetFlag<HardEvent::V_MTE2>(0);
                 WaitFlag<HardEvent::V_MTE2>(0);
@@ -887,7 +944,9 @@ __aicore__ __attribute__((noinline)) void Run(
                 }
                 ExportState(stateGm, lane);
             } else if (mActive && IsCheckPair(pair)) {
+                WaitFlag<HardEvent::MTE3_V>(1);
                 const float laneMax = UpdateStateAndMaybePack<true, true, true>(lane);
+                SetFlag<HardEvent::MTE3_V>(1);
                 const uint32_t slotOff = (headIter * 8U + CheckSlotIndex(pair)) * 128U;
                 GlobalTensor<uint32_t> flagGm;
                 flagGm.SetGlobalBuffer(reinterpret_cast<__gm__ uint32_t*>(scratch + slotOff));
@@ -908,14 +967,18 @@ __aicore__ __attribute__((noinline)) void Run(
                     ZeroStateM();
                 }
             } else {
+                WaitFlag<HardEvent::MTE3_V>(1);
                 if (mActive) {
                     UpdateStateAndMaybePack<true, true, false>(lane);
                 } else {
                     UpdateStateAndMaybePack<true, false, false>(lane);
                 }
+                SetFlag<HardEvent::MTE3_V>(1);
                 SendCube<kSReady>();
             }
         }
+        WaitFlag<HardEvent::MTE3_V>(1);
+        WaitFlag<HardEvent::MTE3_V>(2);
         PipeBarrier<PIPE_ALL>();
     }
 }

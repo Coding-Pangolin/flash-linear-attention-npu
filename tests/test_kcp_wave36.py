@@ -83,7 +83,7 @@ class Wave36(unittest.TestCase):
 
     def test_b_agreed_width(self):
         for saved in (False, True):
-            plans = [resolve(16, 8, 96, [0, 8192 * 16], r, saved=saved) for r in range(16)]
+            plans = [resolve(16, 8, 96, [0, 32768 * 16], r, saved=saved) for r in range(16)]
             self.assertEqual(len(set(plans)), 1)
             wire = plans[0][0]
             self.assertEqual((wire >> 37) & 15, shmem._RANGE)

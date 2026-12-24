@@ -60,11 +60,20 @@ __aicore__ inline void PrepareScan(const GatherForward& p, Compute& work, uint32
                 const auto* b0 = reinterpret_cast<__gm__ const int32_t*>(p.offsets);
                 const uint32_t len0 = static_cast<uint32_t>(b0[1] - b0[0]);
                 const uint32_t c0 = (len0 + 31U) / 32U;
+                const uint32_t pSplit0 = KcpCache32::TailSplitGroup(p.heads, p.workers, c0);
+                const uint32_t fullH0 = (pSplit0 > 1U) ? ((p.heads / p.workers) * p.workers) : p.heads;
                 if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kFlatRecompute) &&
-                    p.heads <= p.workers &&
-                    KcpCache32::CanDualStreamSameHead(c0, len0 / 32U) &&
-                    KcpCache32::TailSplitGroup(p.heads, p.workers, c0) == 1U) {
-                    work.PrepareHalfSubSummaries(0U, p.heads);
+                    KcpCache32::CanDualStreamSameHead(c0, len0 / 32U)) {
+                    if (pSplit0 == 1U && p.heads <= p.workers) {
+                        work.PrepareHalfSubSummaries(0U, p.heads);
+                    } else if (pSplit0 > 1U) {
+                        if (work.UseV2Cache3Zone() && fullH0 > 0U && fullH0 <= p.workers) {
+                            work.PrepareHalfSubSummaries(0U, fullH0);
+                        }
+                        work.PrepareTailSummaries();
+                    } else {
+                        work.PrepareTailSummaries();
+                    }
                 } else {
                     work.PrepareTailSummaries();
                 }
@@ -89,11 +98,20 @@ __aicore__ inline void PrepareScan(const GatherForward& p, Compute& work, uint32
             if (p.segments == 1U || seg0Len >= 64U) {
                 work.PrepareCacheOnly();
                 const uint32_t c0 = (seg0Len + 31U) / 32U;
+                const uint32_t pSplit1 = KcpCache32::TailSplitGroup(p.heads, p.workers, c0);
+                const uint32_t fullH1 = (pSplit1 > 1U) ? ((p.heads / p.workers) * p.workers) : p.heads;
                 if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kFlatRecompute) &&
-                    p.heads <= p.workers &&
-                    KcpCache32::CanDualStreamSameHead(c0, seg0Len / 32U) &&
-                    KcpCache32::TailSplitGroup(p.heads, p.workers, c0) == 1U) {
-                    work.PrepareHalfSubSummaries(0U, p.heads);
+                    KcpCache32::CanDualStreamSameHead(c0, seg0Len / 32U)) {
+                    if (pSplit1 == 1U && p.heads <= p.workers) {
+                        work.PrepareHalfSubSummaries(0U, p.heads);
+                    } else if (pSplit1 > 1U) {
+                        if (work.UseV2Cache3Zone() && fullH1 > 0U && fullH1 <= p.workers) {
+                            work.PrepareHalfSubSummaries(0U, fullH1);
+                        }
+                        work.PrepareTailSummaries();
+                    } else {
+                        work.PrepareTailSummaries();
+                    }
                 } else {
                     work.PrepareTailSummaries();
                 }

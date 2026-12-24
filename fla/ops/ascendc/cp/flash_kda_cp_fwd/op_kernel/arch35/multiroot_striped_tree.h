@@ -1449,10 +1449,20 @@ __aicore__ inline void MultiRootRunPackedMiddleAndCache(
             if (usePrepareCache && (p.segments == 1U || seg0Len >= 64U)) {
                 work.PrepareCacheOnly();
                 const uint32_t c0 = (seg0Len + 31U) / 32U;
-                if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kMergedRecompute) && p.heads <= p.workers &&
-                    KcpCache32::CanDualStreamSameHead(c0, seg0Len / 32U) &&
-                    KcpCache32::TailSplitGroup(p.heads, p.workers, c0) == 1U) {
-                    work.PrepareHalfSubSummaries(0U, p.heads);
+                const uint32_t pSplit = KcpCache32::TailSplitGroup(p.heads, p.workers, c0);
+                const uint32_t fullHeads = (pSplit > 1U) ? ((p.heads / p.workers) * p.workers) : p.heads;
+                if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kMergedRecompute) &&
+                    KcpCache32::CanDualStreamSameHead(c0, seg0Len / 32U)) {
+                    if (pSplit == 1U && p.heads <= p.workers) {
+                        work.PrepareHalfSubSummaries(0U, p.heads);
+                    } else if (pSplit > 1U) {
+                        if (work.UseV2Cache3Zone() && fullHeads > 0U && fullHeads <= p.workers) {
+                            work.PrepareHalfSubSummaries(0U, fullHeads);
+                        }
+                        work.PrepareTailSummaries();
+                    } else {
+                        work.PrepareTailSummaries();
+                    }
                 } else {
                     work.PrepareTailSummaries();
                 }
@@ -2359,6 +2369,10 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
 #endif
 }
 
+// Wave 69 Phase B2: Single-Node (N==1, udma_peers==0) 4K 2-Wave Early-Emit Multi-Root Striped Tree.
+// Overlaps Wave 0 Scatter MTE + cross-rank arrival skew 100% behind Wave 1 Prep+Sum/r0Ring,
+// and overlaps Wave 1 Scatter MTE 100% behind Wave 0 CachedForward (0 ABI change, 0 extra SHMEM/ready slots).
+// Strictly gated on N == 1U (CP4/CP8 intra-node only; never runs on CP16/CP32 multi-node!).
 template<bool Cube, class Compute>
 __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
     const GatherForward& p, Compute& work, uint32_t worker, uint32_t lane)

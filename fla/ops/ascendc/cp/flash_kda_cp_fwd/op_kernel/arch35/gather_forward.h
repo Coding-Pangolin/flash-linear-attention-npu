@@ -16,6 +16,8 @@
 #include "block_summary_128.h"
 #include "cached_forward.h"
 #include "../chunk_recurrence.h"
+#include "../arch35_v2/v2_compute_bridge.h"
+#include "../arch35_v2/sum64_em_v2.h"
 
 namespace KcpShmem {
 using namespace AscendC;
@@ -963,6 +965,51 @@ class ForwardComputeArch35 {
     static constexpr bool MergedRecompute = SavedMultiRoot && AllowTraining && !AllowFullCache;
     static constexpr bool FlatRecompute = Schedule::flat && AllowTraining && !AllowFullCache;
     static constexpr bool CachedRecompute = FlatRecompute || MergedRecompute;
+    // Wave 69 RC: Clean-Sheet V2 covers proven net-winning StaticMath<0> keys:
+    //   - Keys 0, 16 (MR/FLAT INFER), Keys 13, 19 (MR/FLAT RECOMPUTE, 10-tensor contract),
+    //   - Key 22 (CP32 4x8 TwoWave MR INFER, host-gated strictly to math == 0 -> PrepTile<0>).
+    // Keys 12/15/18/21 (INFER_H / TRAIN_SAVED) use E||M BlockSummary64 on KcpCache32.
+    // Keys 1..11, 14, 17, 20 and Key 22 (math != 0) retain W66 V1 (zero-regression stop-loss).
+    static constexpr bool kV2StaticInfer =
+        Schedule::hierarchical ||
+        ((Schedule::multiRoot || Schedule::flat) && Policy::isStatic && (Policy::kMathId == 0U) && !AllowFullCache);
+    static constexpr uint32_t kV2PrepKey = 0U;
+    static constexpr bool kV2WriteTrainAux = AllowTraining && !AllowFullCache;
+
+    __aicore__ inline bool UseV2Rank0Ring(uint32_t waveHeads) const
+    {
+        if constexpr (kV2StaticInfer) {
+            return ((p_.wavePlan & kFlagV2Rank0Ring) != 0U) && (p_.segments == 1U) &&
+                (p_.firstSource == p_.rank) && (waveHeads * 2U > p_.workers) &&
+                ((waveHeads % p_.workers) == 0U);
+        }
+        return false;
+    }
+
+    __aicore__ inline void DispatchV2Prep(uint32_t headBegin, uint32_t headEnd, bool allowTailSplit, bool tailSlicesOnly)
+    {
+        if constexpr (kV2StaticInfer) {
+            switch (p_.gateFlags & 3U) {
+                case 0U: KcpV2::V2PrepStage<kIsCube, kV2PrepKey, false, false, kV2WriteTrainAux>(p_, workspace_, worker_, lane_, headBegin, headEnd, allowTailSplit, tailSlicesOnly); break;
+                case 1U: KcpV2::V2PrepStage<kIsCube, kV2PrepKey, true,  false, kV2WriteTrainAux>(p_, workspace_, worker_, lane_, headBegin, headEnd, allowTailSplit, tailSlicesOnly); break;
+                case 2U: KcpV2::V2PrepStage<kIsCube, kV2PrepKey, false, true,  kV2WriteTrainAux>(p_, workspace_, worker_, lane_, headBegin, headEnd, allowTailSplit, tailSlicesOnly); break;
+                default: KcpV2::V2PrepStage<kIsCube, kV2PrepKey, true,  true,  kV2WriteTrainAux>(p_, workspace_, worker_, lane_, headBegin, headEnd, allowTailSplit, tailSlicesOnly); break;
+            }
+        }
+    }
+
+    __aicore__ inline void DispatchV2Rank0Ring(uint32_t sendSlot, uint32_t headBegin, uint32_t headEnd)
+    {
+        if constexpr (kV2StaticInfer) {
+            GM_ADDR slotBase = p_.Slot(sendSlot);
+            switch (p_.gateFlags & 3U) {
+                case 0U: KcpV2::V2Rank0RingStage<kIsCube, kV2PrepKey, false, false, kV2WriteTrainAux>(p_, workspace_, slotBase, worker_, lane_, headBegin, headEnd); break;
+                case 1U: KcpV2::V2Rank0RingStage<kIsCube, kV2PrepKey, true,  false, kV2WriteTrainAux>(p_, workspace_, slotBase, worker_, lane_, headBegin, headEnd); break;
+                case 2U: KcpV2::V2Rank0RingStage<kIsCube, kV2PrepKey, false, true,  kV2WriteTrainAux>(p_, workspace_, slotBase, worker_, lane_, headBegin, headEnd); break;
+                default: KcpV2::V2Rank0RingStage<kIsCube, kV2PrepKey, true,  true,  kV2WriteTrainAux>(p_, workspace_, slotBase, worker_, lane_, headBegin, headEnd); break;
+            }
+        }
+    }
 
 public:
     static constexpr bool kPrepareReceiver = false;
@@ -970,6 +1017,16 @@ public:
     static constexpr bool kMergedRecompute = MergedRecompute;
     static constexpr bool kFlatRecompute = FlatRecompute;
     static constexpr bool kAllowMidpoint = !SavedMultiRoot || MergedRecompute;
+
+    __aicore__ inline bool UseV2Cache3Zone() const
+    {
+        if constexpr (kV2StaticInfer) {
+            return ((p_.wavePlan & kFlagV2Cache3Zone) != 0U) && (p_.segments == 1U) &&
+                (p_.prepareCacheChunks != 0U);
+        }
+        return false;
+    }
+
 
     // Keys 13 and 14. Segment 0 fits in the rolling head cache and has at least one
     // 64-token pair (unlocking Packed segments > 1 seg0 as well as non-64-aligned lengths);
@@ -999,10 +1056,24 @@ public:
     {
         PrepareCacheOnly();
         KCP_TRACE_COMPUTE(p_, kStageSum);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
+                const uint32_t len0 = static_cast<uint32_t>(bounds[1] - bounds[0]);
+                const uint32_t chunks = (len0 + 31U) / 32U;
+                const uint32_t pSplit = KcpCache32::TailSplitGroup(p_.heads, p_.workers, chunks);
+                const uint32_t fullHeads = (pSplit > 1U) ? ((p_.heads / p_.workers) * p_.workers) : p_.heads;
+                const bool saveMid = (fullHeads > 0U) && (fullHeads <= p_.workers) &&
+                    KcpCache32::CanDualStreamSameHead(chunks, len0 / 32U);
+                KcpV2::V2SumStage<kIsCube>(p_, workspace_, p_.Slot(sendSlot), worker_, lane_, 0U, p_.heads,
+                                  true, false, false, saveMid);
+                return;
+            }
+        }
         GM_ADDR scratch = KcpCache32::SummaryScratchAddr(workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
         if constexpr (AllowTraining && AllowFullCache) {
             if (p_.caches.h0 != nullptr) {
-                KcpBlockSummary64::Run<kIsCube>(p_, workspace_, p_.Slot(sendSlot), scratch, worker_, lane_);
+                KcpV2::V2Sum64EmStage<kIsCube>(p_, workspace_, p_.Slot(sendSlot), worker_, lane_);
                 return;
             }
         }
@@ -1038,6 +1109,12 @@ public:
     __aicore__ inline void PrepareCacheOnly()
     {
         KCP_TRACE_COMPUTE(p_, kStagePrep);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                DispatchV2Prep(0U, p_.heads, true, false);
+                return;
+            }
+        }
         if constexpr (AllowTraining && AllowFullCache) {
             if (p_.caches.h0 != nullptr) {
                 RunSummaryImpl<true, true, false, false>(0, 0);
@@ -1058,6 +1135,12 @@ public:
     __aicore__ inline void PrepareCacheWave(uint32_t headBegin, uint32_t headEnd)
     {
         KCP_TRACE_COMPUTE(p_, kStagePrep);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                DispatchV2Prep(headBegin, headEnd, false, false);
+                return;
+            }
+        }
         if constexpr (MergedRecompute) {
             if (CanMergeRecompute(headBegin, headEnd)) {
                 // Merge adjacent chunks while retaining unscaled training auxiliaries.
@@ -1106,6 +1189,13 @@ public:
                                             bool saveHalfMidpoint = false)
     {
         KCP_TRACE_COMPUTE(p_, kStageSum);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                KcpV2::V2SumStage<kIsCube>(p_, workspace_, p_.Slot(sendSlot), worker_, lane_,
+                                  headBegin, headEnd, false, false, false, saveHalfMidpoint);
+                return;
+            }
+        }
         GM_ADDR scratch = KcpCache32::SummaryScratchAddr(workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
         if constexpr (MergedRecompute) {
             if (CanMergeRecompute(headBegin, headEnd)) {
@@ -1115,8 +1205,8 @@ public:
             }
         }
         if constexpr (SavedMultiRoot) {
-            KcpBlockSummary64::Run<kIsCube>(
-                p_, workspace_, p_.Slot(sendSlot), scratch, worker_, lane_, headBegin, headEnd);
+            KcpV2::V2Sum64EmStage<kIsCube>(
+                p_, workspace_, p_.Slot(sendSlot), worker_, lane_, headBegin, headEnd);
             return;
         }
         KcpBlockSummary128::Run<kIsCube, false>(
@@ -1126,6 +1216,13 @@ public:
     __aicore__ inline void BlockSummaryTail(uint32_t sendSlot)
     {
         KCP_TRACE_COMPUTE(p_, kStageSum);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                KcpV2::V2SumStage<kIsCube>(p_, workspace_, p_.Slot(sendSlot), worker_, lane_,
+                                  0U, p_.heads, true, true, false, false);
+                return;
+            }
+        }
         GM_ADDR scratch = KcpCache32::SummaryScratchAddr(workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
         PrepareTailSummaries();
         const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
@@ -1155,6 +1252,13 @@ public:
     __aicore__ inline void PrepareHalfSubSummaries(uint32_t waveHeadBegin, uint32_t waveHeadEnd = 0U)
     {
         KCP_TRACE_COMPUTE(p_, kStageSum);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                KcpV2::V2SumStage<kIsCube>(p_, workspace_, nullptr, worker_, lane_,
+                                  waveHeadBegin, waveHeadEnd, false, false, true, false);
+                return;
+            }
+        }
         GM_ADDR scratch = KcpCache32::SummaryScratchAddr(workspace_, p_.CacheHeads(), p_.prepareCacheChunks, p_.workers, worker_);
         KcpBlockSummary128::Run<kIsCube, false>(
             p_, workspace_, nullptr, scratch, worker_, lane_, true, waveHeadBegin, waveHeadEnd);
@@ -1166,6 +1270,13 @@ public:
                                              GM_ADDR outgoing = nullptr, GM_ADDR initStateBase = nullptr)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            if (segment == 0U && UseV2Cache3Zone()) {
+                KcpV2::V2FwdStage<kIsCube>(p_, workspace_, worker_, lane_, initial, outgoing, initStateBase,
+                                  headBegin, headEnd, false, false, false, 2U, summaryBaseSlot);
+                return;
+            }
+        }
         constexpr uint32_t pSplit = 2U;
         const uint32_t tailHeads = headEnd - headBegin;
         const uint32_t tailIdx = worker_ / pSplit;
@@ -1197,11 +1308,27 @@ public:
     __aicore__ inline void PrepareCacheTailOnlyNoSummary()
     {
         KCP_TRACE_COMPUTE(p_, kStagePrep);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                DispatchV2Prep(0U, p_.heads, true, true);
+                return;
+            }
+        }
         RunSummaryImpl<true, true, true, true>(0, 0);
     }
 
     __aicore__ inline void PrepareCacheTailWave()
     {
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                {
+                    KCP_TRACE_COMPUTE(p_, kStagePrep);
+                    DispatchV2Prep(0U, p_.heads, true, true);
+                }
+                PrepareTailSummaries();
+                return;
+            }
+        }
         {
             KCP_TRACE_COMPUTE(p_, kStagePrep);
             RunSummaryImpl<true, true, true, true>(0, 0);
@@ -1215,6 +1342,13 @@ public:
                                          bool midpointValid = false)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            if (segment == 0U && UseV2Cache3Zone()) {
+                KcpV2::V2FwdStage<kIsCube>(p_, workspace_, worker_, lane_, initial, outgoing, initStateBase,
+                                  headBegin, headEnd, false, false, midpointValid, 0U, 0U);
+                return;
+            }
+        }
         if constexpr (MergedRecompute) {
             if (segment == 0U && CanMergeRecompute(headBegin, headEnd)) {
                 const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
@@ -1312,6 +1446,13 @@ public:
     __aicore__ inline void PrepareTailSummaries()
     {
         KCP_TRACE_COMPUTE(p_, kStageSum);
+        if constexpr (kV2StaticInfer) {
+            if (UseV2Cache3Zone()) {
+                KcpV2::V2SumStage<kIsCube>(p_, workspace_, nullptr, worker_, lane_,
+                                  0U, p_.heads, true, true, false, false);
+                return;
+            }
+        }
         if constexpr (AllowTraining && AllowFullCache) {
             if (p_.caches.h != nullptr) {
                 return;
@@ -1325,6 +1466,14 @@ public:
                                          GM_ADDR outgoing = nullptr, GM_ADDR initStateBase = nullptr)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            if (segment == 0U && UseV2Cache3Zone()) {
+                const uint32_t hBase = (p_.heads / p_.workers) * p_.workers;
+                KcpV2::V2FwdStage<kIsCube>(p_, workspace_, worker_, lane_, initial, outgoing, initStateBase,
+                                  0U, hBase, false, false, false, 0U, 0U);
+                return;
+            }
+        }
         KcpCachedForward::Run<kIsCube, true, false>(
             p_, workspace_, worker_, lane_, segment, initial, outgoing, initStateBase);
     }
@@ -1333,6 +1482,13 @@ public:
                                          GM_ADDR outgoing = nullptr, GM_ADDR initStateBase = nullptr)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            if (segment == 0U && UseV2Cache3Zone()) {
+                KcpV2::V2FwdStage<kIsCube>(p_, workspace_, worker_, lane_, initial, outgoing, initStateBase,
+                                  0U, p_.heads, true, true, false, 0U, 0U);
+                return;
+            }
+        }
         const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
         const uint32_t chunks = (static_cast<uint32_t>(bounds[segment + 1] - bounds[segment]) + 31U) / 32U;
         const uint32_t pSplit = KcpCache32::TailSplitGroup(p_.heads, p_.workers, chunks);
@@ -1372,6 +1528,20 @@ public:
                                             bool allowFullUbSkip = false)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            if (segment == 0U && UseV2Cache3Zone()) {
+                const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
+                const uint32_t segLen = static_cast<uint32_t>(bounds[1] - bounds[0]);
+                const uint32_t chunks = (segLen + 31U) / 32U;
+                const uint32_t pSplit = KcpCache32::TailSplitGroup(p_.heads, p_.workers, chunks);
+                const uint32_t fullHeads = (pSplit > 1U) ? ((p_.heads / p_.workers) * p_.workers) : p_.heads;
+                const bool midValid = initial && (fullHeads > 0U) && (fullHeads <= p_.workers) &&
+                    KcpCache32::CanDualStreamSameHead(chunks, segLen / 32U);
+                KcpV2::V2FwdStage<kIsCube>(p_, workspace_, worker_, lane_, initial, outgoing, initStateBase,
+                                  0U, p_.heads, true, false, midValid, 0U, 0U);
+                return;
+            }
+        }
         if constexpr (AllowTraining && AllowFullCache) {
             if (p_.caches.h0 != nullptr) {
                 KcpCachedForward::Run<kIsCube, false, false, true>(
@@ -1484,6 +1654,14 @@ public:
     __aicore__ inline void ForwardZeroTailWave(uint32_t sendSlot, uint32_t headBegin, uint32_t headEnd, uint32_t segment = 0U)
     {
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            const uint32_t effEnd = (headEnd != 0U) ? headEnd : p_.heads;
+            const uint32_t waveHeads = (effEnd > headBegin) ? (effEnd - headBegin) : 0U;
+            if (segment == 0U && UseV2Rank0Ring(waveHeads)) {
+                DispatchV2Rank0Ring(sendSlot, headBegin, effEnd);
+                return;
+            }
+        }
         if constexpr (MergedRecompute) {
             const uint32_t waveHeads = ((headEnd != 0U) ? headEnd : p_.heads) - headBegin;
             if (p_.segments == 1U && segment == 0U && !p_.hasInitialState &&
@@ -1598,6 +1776,24 @@ public:
         constexpr bool useZeroCache = false;
 #endif
         KCP_TRACE_COMPUTE(p_, kStageFwd);
+        if constexpr (kV2StaticInfer) {
+            if (compactOutgoing && UseV2Rank0Ring(p_.heads)) {
+                DispatchV2Rank0Ring(sendSlot, 0U, p_.heads);
+                return;
+            }
+            if (compactOutgoing && useZeroCache && UseV2Cache3Zone()) {
+                DispatchV2Prep(0U, p_.heads, true, false);
+                const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
+                const uint32_t chunks = (static_cast<uint32_t>(bounds[1] - bounds[0]) + 31U) / 32U;
+                if (KcpCache32::TailSplitGroup(p_.heads, p_.workers, chunks) > 1U) {
+                    KcpV2::V2SumStage<kIsCube>(p_, workspace_, nullptr, worker_, lane_, 0U, p_.heads,
+                                      true, true, false, false);
+                }
+                KcpV2::V2FwdStage<kIsCube>(p_, workspace_, worker_, lane_, false, p_.Slot(sendSlot), nullptr,
+                                  0U, p_.heads, true, false, false, 0U, 0U);
+                return;
+            }
+        }
         if constexpr (AllowTraining) {
             if (p_.caches.h0 != nullptr) {
                 if constexpr (AllowFullCache) {

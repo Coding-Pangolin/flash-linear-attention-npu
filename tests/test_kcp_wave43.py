@@ -238,7 +238,7 @@ class Window(unittest.TestCase):
         self.submit(128, heads=32)
         self.switches(1)
         self.submit(128, saved=True)
-        self.submit(16384, heads=64, saved=True)
+        self.submit(65536, heads=64, saved=True)
         self.switches(3)
         self.submit(128, saved=True)
         self.switches(4)

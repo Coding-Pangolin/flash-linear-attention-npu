@@ -47,6 +47,7 @@ constexpr uint32_t SelectKernelId(ScheduleFamily family, SavePolicy save, uint32
 
 template<uint32_t M> struct StaticMath {
     static_assert(M < 12);
+    static constexpr uint32_t kMathId = M;
     static constexpr bool isStatic = true;
     static constexpr bool kGuard = M != 0;
     static constexpr GateKind gate = static_cast<GateKind>(M / 4);
@@ -54,6 +55,7 @@ template<uint32_t M> struct StaticMath {
     static constexpr bool sigmoidBeta = (M & 1U) == 0;
 };
 struct FlexMath {
+    static constexpr uint32_t kMathId = 0xFFFFFFFFU;
     static constexpr bool isStatic = false;
     static constexpr bool kGuard = true;
 };

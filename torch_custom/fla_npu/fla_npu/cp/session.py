@@ -25,7 +25,8 @@ _STICKY_MR_TOKENS = 64
 _WIRE_SWITCH_RESET = 1 << 7
 MAX_I32 = (1 << 31) - 1
 
-_FULL_MR_MB = 768
+_FULL_MR_MB = 2560
+_SAVED_MR_MB = 768
 _AUTO_CACHE_MB = 2560
 
 
@@ -357,7 +358,7 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
     hier = hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
     repair = guarded or saved or (hier and not ((world // k) & (world // k - 1)))
     if mr and (training or saved) and limit is not None:
-        limit = min(limit, _FULL_MR_MB)
+        limit = min(limit, _SAVED_MR_MB)
     ceiling = (limit or _AUTO_CACHE_MB) << 20
     chunks = (tokens + 31) // 32
     # SubWave adds a split every four chunks, up to _MAX_FORWARD_WORKERS workers. Scan cache
@@ -740,7 +741,7 @@ class _ShmemState:
                         mr_r4 = True
                         mr_flags |= 1 << 17
                 if enhanced and max_ws_mb is not None:
-                    max_ws_mb = min(max_ws_mb, _FULL_MR_MB)
+                    max_ws_mb = min(max_ws_mb, _SAVED_MR_MB)
                 mr_batch_heads = sticky_width or _compute_mr_batch_heads(
                     tokens, actual_heads, k_local, workers=workers, reserve_bytes=self.mix_reserve,
                     max_total_ws_mb=max_ws_mb, guarded=guarded,

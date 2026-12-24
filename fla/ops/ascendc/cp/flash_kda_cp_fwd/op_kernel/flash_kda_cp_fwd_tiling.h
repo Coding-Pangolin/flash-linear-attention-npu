@@ -9,6 +9,12 @@ constexpr uint32_t kRepairBankBytes = 2U * 32U * 32U * sizeof(float);
 constexpr uint32_t kRepairWorkerBytes = 2U * 2U * kRepairBankBytes;
 // WavePlan bit 17 triggers the in-stream B2 barrier + local control-plane reset prologue.
 constexpr uint32_t kFlagSwitchReset = 1U << 17;
+// WavePlan bit 18 selects Clean-Sheet V2.1 3-Zone cache + whole-head PrepTile -> E||M Sum128 -> FwdTile.
+constexpr uint32_t kFlagV2Cache3Zone = 1U << 18;
+// WavePlan bit 19 selects Clean-Sheet V2.1 Rank0 L2 Ring (S=8/16) when waveHeads > workers / 2.
+constexpr uint32_t kFlagV2Rank0Ring = 1U << 19;
+// WavePlan bit 20 selects single-node (N==1, udma_peers==0) 4K 2-Wave Early-Emit MR.
+constexpr uint32_t kFlagMrIntraNode2Wave = 1U << 20;
 
 struct RuntimeMath {
     GateKind gate;

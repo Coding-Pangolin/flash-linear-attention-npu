@@ -647,9 +647,47 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         ? uint64_t{workers} * kRepairWorkerBytes : 0ULL;
     const uint64_t fallbackScratch = (!usePrepareCache && !td->relativeScores)
         ? uint64_t{workers} * kPrefixWorker : 0ULL;
-    td->systemWorkspace = (repair || usePrepareCache || recurrence || fallbackScratch) ? a5MixWorkspaceReserve : 0ULL;
-    workspace[0] = td->systemWorkspace + recurrence + repair + fallbackScratch +
-        (usePrepareCache ? prepareCacheBytes + uint64_t{workers} * kTailScratchPerWorkerBytes : 0ULL);
+    // Wave 69 RC: Proven net-winning Clean-Sheet V2 keys:
+    //   - INFER (Keys 0, 16), RECOMPUTE (Keys 13, 19), and CP32 TwoWave MR INFER (Key 22, math == 0).
+    // Keys 1..11, 14, 17, 20, Key 22 (math != 0), Packed segments > 1, relativeScores, and Hier stay on W66 V1.
+    const bool v2SaveOk = (save == SavePolicy::INFER) || (save == SavePolicy::RECOMPUTE);
+    const bool v2FamilyOk =
+        ((family == ScheduleFamily::MR || family == ScheduleFamily::FLAT) && math == 0U) ||
+        (family == ScheduleFamily::COMM_FALLBACK && legacyTwo && save == SavePolicy::INFER && math == 0U);
+    const bool v2Common = v2SaveOk && v2FamilyOk && (segments == 1) && !td->relativeScores && (td->tokens >= 1U) &&
+        (!td->useInputStrides || V2StridesSupported(td->inputStrides, td->gateFlags));
+    const uint32_t mrRollingWidthActive = (multiRootFlags >> 20U) & 0xFFU;
+    // Empirical silicon A/B proved single-node 4K 2-Wave regresses H=64 +8.76% (breaks DualHead DualStream on r0).
+    // Keep kFlagMrIntraNode2Wave disabled so 4K retains full 1-Wave DualHead DualStream (S=8 Ring).
+    const uint32_t r0WaveHeads = legacyTwo ? (uHeads / 2U)
+        : ((mr && mrRollingWidthActive != 0U) ? mrRollingWidthActive : uHeads);
+    const bool v2TryR0Ring = V2CanUseRank0Ring(v2Common, td->preNumRanks, td->postNumRanks,
+        stream, usePrepareCache, mr, r0WaveHeads, workers);
+    const bool v2TryCache3Zone = V2CanUseCache3Zone(v2Common, usePrepareCache, v2TryR0Ring,
+        td->preNumRanks, td->postNumRanks, stream, uHeads, workers, td->tokens);
+
+    uint64_t activeCacheAndScratch = usePrepareCache
+        ? (prepareCacheBytes + uint64_t{workers} * kTailScratchPerWorkerBytes)
+        : fallbackScratch;
+    if (v2TryCache3Zone) {
+        const uint64_t v2Bytes = V2Cache3ZoneWorkspaceBytes(td->prepareCacheHeads, td->prepareCacheChunks, workers);
+        const uint64_t v2Ws = a5MixWorkspaceReserve + recurrence + repair + v2Bytes;
+        if (v2Ws <= maxTotalWorkspaceBytes) {
+            td->wavePlan |= kFlagV2Cache3Zone;
+            activeCacheAndScratch = std::max(activeCacheAndScratch, v2Bytes);
+        }
+    } else if (v2TryR0Ring) {
+        const uint64_t r0Bytes = V2Rank0RingWorkspaceBytes(uHeads, workers);
+        const uint64_t r0Ws = a5MixWorkspaceReserve + recurrence + repair + r0Bytes;
+        if (r0Ws <= maxTotalWorkspaceBytes) {
+            td->wavePlan |= kFlagV2Rank0Ring;
+            activeCacheAndScratch = std::max(activeCacheAndScratch, r0Bytes);
+        }
+    }
+    const bool needMixReserve = repair || usePrepareCache || recurrence || fallbackScratch ||
+        ((td->wavePlan & (kFlagV2Cache3Zone | kFlagV2Rank0Ring)) != 0U);
+    td->systemWorkspace = needMixReserve ? a5MixWorkspaceReserve : 0ULL;
+    workspace[0] = td->systemWorkspace + recurrence + repair + activeCacheAndScratch;
     if (workspace[0] > maxTotalWorkspaceBytes) return invalid("workspace", "plan exceeds cache budget");
     return ge::GRAPH_SUCCESS;
 }

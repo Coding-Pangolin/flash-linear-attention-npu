@@ -57,8 +57,8 @@ def _gloo_arch_d_rank(rank, url):
                 seq = [
                     _batch(cp, [0, 8 * 128]),
                     _batch(cp, [0, 8 * 2048]),
-                    _batch(cp, [0, 8 * 32768]),
-                    _batch(cp, [0, 8 * 32768]),
+                    _batch(cp, [0, 8 * 65536]),
+                    _batch(cp, [0, 8 * 65536]),
                     _batch(cp, [0, 8 * 128]),
                     _batch(cp, [0, 8 * 128], mode_override=2),
                     _batch(cp, [0, 8 * 128], mode_override=2),

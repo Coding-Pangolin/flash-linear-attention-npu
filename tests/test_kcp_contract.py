@@ -823,7 +823,7 @@ class KcpContractTests(unittest.TestCase):
         self.assertEqual(routed["sw_b_k19_bnsd_16k"][:2], (19, 3))
         # Fix #2 single-wave vs rolling MR batchHeads boundary.
         self.assertEqual(routed["sw_c_k13_h16_8k"][:3], (13, 7, 16))
-        self.assertEqual(routed["sw_c_k13_h48_16k"][:3], (13, 7, 32))
+        self.assertEqual(routed["sw_c_k13_h48_16k"][:3], (13, 7, 48))
         # Fix #1 odd-chunk 8224 single-wave MR recompute.
         self.assertEqual(routed["sw_d_k13_tail_8224"][:3], (13, 7, 64))
         # Explicit 64 MiB nocache wire encoding.
@@ -843,7 +843,7 @@ class KcpContractTests(unittest.TestCase):
         # Fix #2 invariants: CachedRecompute, non-chunked MR entry, Last SameHead, r0 tailSplitRoot.
         self.assertIn("static constexpr bool CachedRecompute = FlatRecompute || MergedRecompute;", gather)
         self.assertIn("if constexpr (Compute::kSavedMultiRoot && !Compute::kMergedRecompute)", mr)
-        self.assertIn("(p.caches.h0 == nullptr || Compute::kMergedRecompute) && p.heads <= p.workers", mr)
+        self.assertIn("(p.caches.h0 == nullptr || Compute::kMergedRecompute) &&", mr)
         self.assertIn("work.PrepareHalfSubSummaries(0U, p.heads);", mr)
         self.assertIn("const bool tailSplitRoot = save == SavePolicy::RECOMPUTE && !td->hasInitialState &&", tiling)
         self.assertIn("const bool cacheRoot = (td->savedChunks > 0 || dualRoot || tailSplitRoot) &&", tiling)

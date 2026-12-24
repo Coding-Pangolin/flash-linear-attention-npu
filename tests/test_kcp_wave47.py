@@ -94,12 +94,13 @@ class Wave47(unittest.TestCase):
                         safe_gate=True, lower_bound=-5., use_gate_in_kernel=True,
                         use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
                     self.assertEqual(word >> 50, 511 if limit else 0)
-                    self.assertEqual((word >> 37) & 15, shmem._FAST if fast else shmem._RANGE)
+                    expected_proto = shmem._FAST if fast else (shmem._NORMAL if limit is None else shmem._RANGE)
+                    self.assertEqual((word >> 37) & 15, expected_proto)
                     rows.append(f"{word} 64 32768 0 0\n")
         self.assertEqual(rows[:3], rows[3:])
         self.boot.doCleanups()  # Restore compiler PATH.
         with patch.dict(os.environ, REMOVED):
-            self.assertEqual(native_budgets(rows), ["32 32", "13 12", "13 0"] * 2)
+            self.assertEqual(native_budgets(rows), ["64 64", "13 12", "13 0"] * 2)
 
     def test_runtime_environment_allowlist(self):
         host = ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host"

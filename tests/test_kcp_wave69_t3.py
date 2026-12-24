@@ -21,6 +21,7 @@ CPP_W69_HARNESS = r"""
 #include "op_kernel/flash_kda_cp_fwd_tiling.h"
 #include "op_kernel/arch35/prepare_cache.h"
 #include "op_kernel/arch35_v2/cache_3zone_v2.h"
+#include "op_kernel/arch35_v2/prep_tile_v2.h"
 
 using namespace KcpShmem;
 
@@ -64,6 +65,21 @@ int main() {
     // Packed segments > 1 stays safely on W66 V1
     assert(!V2CanUseCache3Zone(false, true, false, 1U, 2U, false, 64U, 36U, 4096U));
     assert(!V2CanUseRank0Ring(false, 0U, 3U, false, true, true, 80U, 36U));
+
+    // P0-1 Regression: Key 16 FLAT Fast H=48 r0 (preNumRanks==0, mr==false) MUST NOT set kFlagV2Cache3Zone;
+    // MR H=48 r0 (preNumRanks==0, mr==true) and FLAT Mid/Last (preNumRanks>0, mr==false) MUST retain V2 Cache3Zone!
+    assert(!V2CanUseCache3Zone(true, true, false, 0U, 3U, false, 48U, 32U, 4096U, false));
+    assert(V2CanUseCache3Zone(true, true, false, 0U, 3U, false, 48U, 32U, 4096U, true));
+    assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 48U, 32U, 4096U, false));
+    assert(V2CanUseCache3Zone(true, true, false, 3U, 0U, false, 48U, 32U, 4096U, false));
+
+    // P0-2 Regression: PrepL1Map<false> Kb1Raw bank (32 KiB) strictly disjoint from Rhs/Batch and <= 512 KiB!
+    using L1A = KcpV2::PrepL1Map<false>;
+    static_assert(L1A::kEnd == 482U * 1024U && L1A::kEnd <= 512U * 1024U);
+    static_assert(L1A::kKb1RawBase >= L1A::kBatchBase + 2U * L1A::kBatchSlotBytes);
+    static_assert(L1A::kKb1RawBytes == 32U * 1024U);
+    static_assert(KcpV2::PrepL1Map<true>::kEnd == 474U * 1024U && KcpV2::PrepL1Map<true>::kEnd <= 512U * 1024U);
+
     std::printf("W69_T3_CPP_OK\n");
     return 0;
 }
@@ -76,9 +92,10 @@ class TestKcpWave69Track3(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "w69_t3_check.cpp"
             exe = Path(td) / "w69_t3_check"
+            (Path(td) / "kernel_operator.h").write_text("#pragma once\n#define __aicore__\n#define __gm__\n")
             src.write_text(CPP_W69_HARNESS)
             res = subprocess.run(
-                ["g++", "-std=c++17", "-O2", "-I", str(op_root), str(src), "-o", str(exe)],
+                ["g++", "-std=c++17", "-O2", "-I", str(td), "-I", str(op_root), str(src), "-o", str(exe)],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(res.returncode, 0, msg=f"compile failed:\n{res.stderr}")
@@ -105,6 +122,11 @@ class TestKcpWave69Track3(unittest.TestCase):
         self.assertIn("kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux", prep_src)
         self.assertIn("StoreStateNd(h0Save, FwdVColUbMap::kVcDhUbL, FwdVColUbMap::kVcWhUbL, lane, vFirst);", fwd_src)
         self.assertIn("StoreStateNd(h0Save, FwdVColUbMap::kVcHUbL, FwdVColUbMap::kVcWhUbL, lane, vFirst);", fwd_src)
+        gf_src = (op_root / "op_kernel" / "arch35" / "gather_forward.h").read_text()
+        self.assertIn("Schedule::multiRoot || (p_.firstSource < p_.rank)", gf_src)
+        self.assertIn("td->preNumRanks, td->postNumRanks, stream, uHeads, workers, td->tokens, mr", tiling_src)
+        self.assertIn("L1M::Kb1Raw(slot, b)", prep_src)
+        self.assertEqual(prep_src.count("kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux"), 2)
         self.assertEqual(shmem.PROTOCOL_WORDS, 27)
 
 

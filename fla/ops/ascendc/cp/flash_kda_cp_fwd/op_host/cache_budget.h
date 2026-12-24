@@ -111,10 +111,11 @@ constexpr bool V2CanUseRank0Ring(bool v2Common, uint32_t preNumRanks, uint32_t p
 
 constexpr bool V2CanUseCache3Zone(bool v2Common, bool usePrepareCache, bool v2TryR0Ring,
     uint32_t preNumRanks, uint32_t postNumRanks, bool stream,
-    uint32_t heads, uint32_t workers, uint32_t tokens)
+    uint32_t heads, uint32_t workers, uint32_t tokens, bool allowRank0 = true)
 {
-    (void)tokens; (void)preNumRanks;
+    (void)tokens;
     return v2Common && usePrepareCache && !v2TryR0Ring &&
+        (preNumRanks > 0U || allowRank0) &&
         !(stream && postNumRanks > 0U) &&
         (heads * 2U > workers);
 }

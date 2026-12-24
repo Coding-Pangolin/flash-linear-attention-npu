@@ -213,11 +213,15 @@ struct PrepL1Map {
     static constexpr uint32_t kBtOffM10       = 104U * kKiB;                       //   4 KiB
     static constexpr uint32_t kBtOffExtra     = 108U * kKiB;                       // 4K G10 (Case A) / 16K FuseKb1 (Fuse)
     static constexpr uint32_t kSchurMm1Base   = kBatchBase + 2U * kBatchSlotBytes; // 448 KiB (Case A) / 472 KiB (Fuse)
-    static constexpr uint32_t kEnd            = kSchurMm1Base + 2U * kKiB;         // 450 KiB (Case A) / 474 KiB (Fuse)
+    static constexpr uint32_t kKb1RawBase     = kSchurMm1Base + 2U * kKiB;         // 450 KiB (Case A) / 474 KiB (Fuse)
+    static constexpr uint32_t kKb1RawBytes    = SingleQuantFuse ? 0U : (2U * 2U * 8U * kKiB); // 32 KiB disjoint unscaled K_beta1 (Case A)
+    static constexpr uint32_t kEnd            = kKb1RawBase + kKb1RawBytes;        // 482 KiB (Case A) / 474 KiB (Fuse)
 
     static_assert(!SingleQuantFuse || kEnd == 474U * 1024U, "Full-duplex Fuse L1 must be 474 KiB");
-    static_assert(SingleQuantFuse || kEnd == 450U * 1024U, "Full-duplex Case A L1 must be 450 KiB");
+    static_assert(SingleQuantFuse || kEnd == 482U * 1024U, "Full-duplex Case A L1 must be 482 KiB");
     static_assert(kEnd <= 512U * 1024U, "PrepTile V2.2 L1 exceeds 512 KiB hardware limit");
+    static_assert(SingleQuantFuse || (kKb1RawBase >= kBatchBase + 2U * kBatchSlotBytes),
+                  "Case A Kb1Raw L1 bank must be strictly disjoint from Rhs/Batch slots");
 
 #if defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
     static __aicore__ inline uint32_t KPlus(uint32_t slot, uint32_t b, uint32_t lane)
@@ -280,6 +284,10 @@ struct PrepL1Map {
     static __aicore__ inline uint32_t SchurMm1(uint32_t b, uint32_t lane)
     {
         return kSchurMm1Base + (b * 2U + lane) * 512U;
+    }
+    static __aicore__ inline uint32_t Kb1Raw(uint32_t slot, uint32_t b)
+    {
+        return kKb1RawBase + (slot * 2U + b) * 8U * kKiB;
     }
 #endif
 };
@@ -703,7 +711,8 @@ __aicore__ inline __attribute__((always_inline)) void CubeFormScoresBatch(
         LoadL1ToL0A(0U, L1M::Q1Neg(slot, b), 32U, 128U);
         LoadL1ToL0B_NT(0U, L1M::K0Neg(slot, b), 32U, 128U, 32U);
         if constexpr (!SingleQuantFuse) {
-            LoadL1ToL0A(8U * 1024U, L1M::Rhs(slot, b, 1U), 32U, 128U);
+            // Read disjoint unscaled Kb1Raw bank (zero L1 WAR vs AIV P2 writing scaled K_beta1*d_0 -> Rhs(1)!)
+            LoadL1ToL0A(8U * 1024U, L1M::Kb1Raw(slot, b), 32U, 128U);
         }
         AscendC::SetFlag<AscendC::HardEvent::MTE1_M>(2);
         AscendC::WaitFlag<AscendC::HardEvent::MTE1_M>(2);
@@ -2226,7 +2235,8 @@ __aicore__ inline void RunP0RepairChunk(
         CopyUbNz33ToL1(L1M::Q1Neg(slot, b), qPlusUb, 32U);
         CopyUbNz33ToL1(L1M::QPlusB(slot, b, 1U), qPlusBUb, 16U);
         if constexpr (!SingleQuantFuse) {
-            CopyUbCompactToL1(L1M::Rhs(slot, b, 1U), savedKbUb, kChunkRows * kDim);
+            // Write unscaled K_beta1 into disjoint Kb1Raw bank so Two-Pass G10 never races AIV P2 Rhs(1) overwrite!
+            CopyUbCompactToL1(L1M::Kb1Raw(slot, b), savedKbUb, kChunkRows * kDim);
         } else {
             CopyUbCompactToL1(L1M::FuseKb1(slot, b), savedKbUb, kChunkRows * kDim);
         }
@@ -2693,7 +2703,8 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
         CopyUbNz33ToL1(L1M::Q1Neg(slot, b), qPlusUb, 32U);
         CopyUbNz33ToL1(L1M::QPlusB(slot, b, 1U), qPlusBUb, 16U);
         if constexpr (!SingleQuantFuse) {
-            CopyUbCompactToL1(L1M::Rhs(slot, b, 1U), savedKbUb, kChunkRows * kDim);
+            // Write unscaled K_beta1 into disjoint Kb1Raw bank so Two-Pass G10 never races AIV P2 Rhs(1) overwrite!
+            CopyUbCompactToL1(L1M::Kb1Raw(slot, b), savedKbUb, kChunkRows * kDim);
         } else {
             CopyUbCompactToL1(L1M::FuseKb1(slot, b), savedKbUb, kChunkRows * kDim);
         }
@@ -3531,7 +3542,8 @@ template <uint32_t KeyId,
           bool BetaFp32 = false,
           bool SingleQuantFuse = (KCP_V2_SINGLE_QUANT_FUSE != 0),
           bool BypassRawL2 = true,
-          bool BypassColdZoneL2 = (KCP_V2_BYPASS_COLD_L2 != 0)>
+          bool BypassColdZoneL2 = (KCP_V2_BYPASS_COLD_L2 != 0),
+          bool WriteTrainAux = false>
 __aicore__ inline __attribute__((always_inline)) void RunPrepTileV2(const __gm__ PrepTileArgs* args)
 {
     const uint32_t totalChunks = args->totalChunks;
@@ -3568,7 +3580,8 @@ __aicore__ inline __attribute__((always_inline)) void RunPrepTileV2(const __gm__
             if (k > 0U) {
                 const uint32_t prevBase = pStart + (k - 1U) * 2U;
                 const uint32_t prevCnt  = ((k - 1U) * 2U + 2U <= segPairs) ? 2U : 1U;
-                DetailCube::CubeFormWuPreMergeBatch<SingleQuantFuse, PrepKeyTraits<KeyId>::kCubeSchurT10, BypassColdZoneL2>(
+                constexpr bool kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux;
+                DetailCube::CubeFormWuPreMergeBatch<SingleQuantFuse, kUseCubeSchur, BypassColdZoneL2>(
                     args, headPairBase + prevBase, prevBase, prevCnt, (k - 1U) & 1U, totalChunks,
                     (k > 1U));
             }
@@ -3653,7 +3666,7 @@ __aicore__ inline __attribute__((always_inline)) void RunPrepTileV2(const __gm__
                 if (k < numBatches) {
                     const uint32_t curBase = pStart + k * 2U;
                     const uint32_t curCnt  = (k * 2U + 2U <= segPairs) ? 2U : 1U;
-                    DetailVec::RunAivP0Batch<KeyId, GateFp32, BetaFp32, SingleQuantFuse, BypassRawL2, BypassColdZoneL2, false>(
+                    DetailVec::RunAivP0Batch<KeyId, GateFp32, BetaFp32, SingleQuantFuse, BypassRawL2, BypassColdZoneL2, WriteTrainAux>(
                         args, headPairBase + curBase, coreId, lane, head, qkHead, seqLen, totalChunks, alpha,
                         k & 1U, curBase, curCnt, (k > 0U), (k >= 2U), (k >= 2U), (k >= 2U), repairedMask);
                 }
@@ -3663,7 +3676,7 @@ __aicore__ inline __attribute__((always_inline)) void RunPrepTileV2(const __gm__
                     const bool prefNext     = (k + 1U < numBatches);
                     const uint32_t nextBase = pStart + (k + 1U) * 2U;
                     const uint32_t nextCnt  = ((k + 1U) * 2U + 2U <= segPairs) ? 2U : 1U;
-                    DetailVec::RunAivP2PostBatch<KeyId, GateFp32, BetaFp32, SingleQuantFuse, BypassRawL2, BypassColdZoneL2, false>(
+                    DetailVec::RunAivP2PostBatch<KeyId, GateFp32, BetaFp32, SingleQuantFuse, BypassRawL2, BypassColdZoneL2, WriteTrainAux>(
                         args, headPairBase + prevBase, coreId, lane, head, head, qkHead, seqLen, totalChunks,
                         (k - 1U) & 1U, prevBase, prevCnt, (k == numBatches && numBatches >= 2U),
                         prefNext, nextBase, nextCnt, repairedMask);

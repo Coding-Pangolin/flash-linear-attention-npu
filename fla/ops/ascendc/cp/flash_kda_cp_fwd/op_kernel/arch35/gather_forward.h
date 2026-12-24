@@ -1022,7 +1022,8 @@ public:
     {
         if constexpr (kV2StaticInfer) {
             return ((p_.wavePlan & kFlagV2Cache3Zone) != 0U) && (p_.segments == 1U) &&
-                (p_.prepareCacheChunks != 0U);
+                (p_.prepareCacheChunks != 0U) &&
+                (Schedule::multiRoot || (p_.firstSource < p_.rank));
         }
         return false;
     }

@@ -663,8 +663,10 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         : ((mr && mrRollingWidthActive != 0U) ? mrRollingWidthActive : uHeads);
     const bool v2TryR0Ring = V2CanUseRank0Ring(v2Common, td->preNumRanks, td->postNumRanks,
         stream, usePrepareCache, mr, r0WaveHeads, workers);
+    // Rank 0 V2 Cache3Zone is restricted strictly to MR (non-FLAT) so FLAT Fast wavePipelinedR0
+    // never mixes V1 ForwardZeroTailTail with V2 PrepareTailSummaries.
     const bool v2TryCache3Zone = V2CanUseCache3Zone(v2Common, usePrepareCache, v2TryR0Ring,
-        td->preNumRanks, td->postNumRanks, stream, uHeads, workers, td->tokens);
+        td->preNumRanks, td->postNumRanks, stream, uHeads, workers, td->tokens, mr);
 
     uint64_t activeCacheAndScratch = usePrepareCache
         ? (prepareCacheBytes + uint64_t{workers} * kTailScratchPerWorkerBytes)

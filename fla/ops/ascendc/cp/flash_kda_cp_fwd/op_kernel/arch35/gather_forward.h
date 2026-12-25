@@ -965,15 +965,15 @@ class ForwardComputeArch35 {
     static constexpr bool MergedRecompute = SavedMultiRoot && AllowTraining && !AllowFullCache;
     static constexpr bool FlatRecompute = Schedule::flat && AllowTraining && !AllowFullCache;
     static constexpr bool CachedRecompute = FlatRecompute || MergedRecompute;
-    // Wave 69 RC: Clean-Sheet V2 covers proven net-winning StaticMath<0> keys:
-    //   - Keys 0, 16 (MR/FLAT INFER), Keys 13, 19 (MR/FLAT RECOMPUTE, 10-tensor contract),
-    //   - Key 22 (CP32 4x8 TwoWave MR INFER, host-gated strictly to math == 0 -> PrepTile<0>).
+    // Wave 70: Full-fleet Clean-Sheet V2.2-B5 across all 19 INFER/RECOMPUTE keys:
+    //   - Keys 0..11 (MR INFER StaticMath<0..11>), Keys 13/14 (MR RECOMPUTE),
+    //   - Keys 16/17 (FLAT INFER), Keys 19/20 (FLAT RECOMPUTE), Key 22 (CP32 TwoWave math==0).
     // Keys 12/15/18/21 (INFER_H / TRAIN_SAVED) use E||M BlockSummary64 on KcpCache32.
-    // Keys 1..11, 14, 17, 20 and Key 22 (math != 0) retain W66 V1 (zero-regression stop-loss).
     static constexpr bool kV2StaticInfer =
         Schedule::hierarchical ||
-        ((Schedule::multiRoot || Schedule::flat) && Policy::isStatic && (Policy::kMathId == 0U) && !AllowFullCache);
-    static constexpr uint32_t kV2PrepKey = 0U;
+        ((Schedule::multiRoot || Schedule::flat) && !AllowFullCache);
+    static constexpr uint32_t kV2PrepKey =
+        Schedule::hierarchical ? 0U : (Policy::isStatic ? Policy::kMathId : KcpV2::kPrepKeyFlex);
     static constexpr bool kV2WriteTrainAux = AllowTraining && !AllowFullCache;
 
     __aicore__ inline bool UseV2Rank0Ring(uint32_t waveHeads) const

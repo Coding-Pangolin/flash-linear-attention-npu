@@ -34,7 +34,7 @@ int main() {
     static_assert(2U * 2U * 2U * (32U * 32U * sizeof(float)) == kRepairWorkerBytes);
 
     for (uint32_t k = 0U; k < 23U; ++k) {
-        const bool isV2Key = (k == 0U || k == 13U || k == 16U || k == 19U || k == 22U);
+        const bool isV2Key = !(k == 12U || k == 15U || k == 18U || k == 21U);
         assert(V2KeyAllowed(k) == isV2Key);
     }
 

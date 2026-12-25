@@ -129,16 +129,12 @@ int main() {
     for (uint32_t m = 0U; m < 12U; ++m) {
         const uint32_t mrId = SelectKernelId(ScheduleFamily::MR, SavePolicy::INFER, m);
         const uint32_t flatId = SelectKernelId(ScheduleFamily::FLAT, SavePolicy::INFER, m);
-        if (m == 0U) {
-            assert(mrId == 0U && V2KeyAllowed(mrId));
-            assert(flatId == 16U && V2KeyAllowed(flatId));
-        } else {
-            assert(mrId == m && !V2KeyAllowed(mrId));
-            assert(flatId == 17U && !V2KeyAllowed(flatId));
-        }
+        assert(mrId == m && V2KeyAllowed(mrId));
+        assert(flatId == (m == 0U ? 16U : 17U) && V2KeyAllowed(flatId));
     }
     for (uint32_t id = 0U; id < 23U; ++id) {
-        assert(V2KeyAllowed(id) == (id == 0U || id == 13U || id == 16U || id == 19U || id == 22U));
+        const bool isSum64Em = (id == 12U || id == 15U || id == 18U || id == 21U);
+        assert(V2KeyAllowed(id) == !isSum64Em);
     }
 
     // 8. P0 #1 regression: Key 16 Stream Mid (postNumRanks > 0) MUST have kFlagV2Cache3Zone == 0;

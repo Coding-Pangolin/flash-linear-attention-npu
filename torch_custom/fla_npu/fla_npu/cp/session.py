@@ -357,7 +357,7 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
     mr = mode == 6 and mr and hierarchical and _mr_slots(world, heads, k) >= 0
     hier = hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
     repair = guarded or saved or (hier and not ((world // k) & (world // k - 1)))
-    if mr and (training or saved) and limit is not None:
+    if mr and saved and limit is not None:
         limit = min(limit, _SAVED_MR_MB)
     ceiling = (limit or _AUTO_CACHE_MB) << 20
     chunks = (tokens + 31) // 32
@@ -740,7 +740,10 @@ class _ShmemState:
                         b_slots = r4_slots
                         mr_r4 = True
                         mr_flags |= 1 << 17
-                if enhanced and max_ws_mb is not None:
+                saved_state_mr = self.saved_mr_level >= 1 and (
+                    intermediate or (self.saved_mr_level >= 2 and full)
+                )
+                if saved_state_mr and max_ws_mb is not None:
                     max_ws_mb = min(max_ws_mb, _SAVED_MR_MB)
                 mr_batch_heads = sticky_width or _compute_mr_batch_heads(
                     tokens, actual_heads, k_local, workers=workers, reserve_bytes=self.mix_reserve,

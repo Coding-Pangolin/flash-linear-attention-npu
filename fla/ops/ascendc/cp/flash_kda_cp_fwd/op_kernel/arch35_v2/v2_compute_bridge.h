@@ -476,7 +476,7 @@ static __aicore__ __attribute__((noinline)) void V2FwdStage(
             GM_ADDR curIn = BridgeH0Addr(p, initial, initStateBase, head);
             for (uint32_t s = 0U; s + 1U < pSplit; ++s) {
                 const uint32_t sumSlot = isHalfWave ? (halfSummaryBaseSlot + tailIdx) : (tailIdx * pSplit + s);
-                GM_ADDR subSum = bl.tailSubSumBase + static_cast<uint64_t>(sumSlot) * kSummaryBytes;
+                GM_ADDR subSum = (isHalfWave ? bl.halfSubSumBase : bl.tailSubSumBase) + static_cast<uint64_t>(sumSlot) * kSummaryBytes;
                 GM_ADDR stOut  = bl.tailInitStateBase + static_cast<uint64_t>(tailIdx * pSplit + s + 1U) * kStateBytes;
                 ApplySummaryToStateV2(subSum, curIn, stOut, lane, false, nullptr);
                 curIn = stOut;

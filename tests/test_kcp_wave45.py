@@ -84,12 +84,12 @@ class Wave45(unittest.TestCase):
                     disable_recompute=mode == "saved", return_intermediate_states=mode == "intermediate",
                     safe_gate=True, lower_bound=-5., use_gate_in_kernel=True,
                     use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
-                mr, saved = mode != "flat", mode not in ("flat", "plain")
+                mr, saved_state = mode != "flat", mode in ("intermediate", "saved")
                 self.assertEqual(sig[2], mr)
                 self.assertEqual(wire >> 50, mb - 1 if mb else 0)
                 workers = sig[22]
                 limit = mb
-                if saved and limit is not None:
+                if saved_state and limit is not None:
                     limit = min(limit, 768)
                 fit = min(heads, shmem._cache_capacity(tokens, workers, 16 << 20, limit, bool(chunks),
                                                        mr_heads=heads if mr else 0))
@@ -102,7 +102,7 @@ class Wave45(unittest.TestCase):
                     if stream and not sig[13]:
                         width = 2 * workers if sig[15] else workers
                     self.assertEqual(bool(wire & (1 << 47)), stream or sig[13])
-                rows.append(f"{wire} {heads} {tokens} {int(saved)} {int(bool(chunks))}\n")
+                rows.append(f"{wire} {heads} {tokens} {int(saved_state)} {int(bool(chunks))}\n")
                 expected.append((fit, width))
         # Restore the compiler environment cleared by the distributed fixture.
         fixture.doCleanups()

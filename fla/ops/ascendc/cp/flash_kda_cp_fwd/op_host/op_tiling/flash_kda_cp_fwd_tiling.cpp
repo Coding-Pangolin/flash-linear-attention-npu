@@ -370,7 +370,9 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
 #else
     constexpr bool fast = false;
 #endif
-    const auto budget = ResolveCacheBudget(wire.cacheMb(), savedMrPolicy);
+    const bool savedStateMrCap = savedMrPolicy &&
+        (save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H);
+    const auto budget = ResolveCacheBudget(wire.cacheMb(), savedStateMrCap);
     const uint64_t maxTotalWorkspaceBytes = budget.limit;
     const uint64_t a5MixWorkspaceReserve = normalized.reserve;
     const uint64_t repairBytes = (guarded || (!fast && !local)) ? uint64_t{workers} * kRepairWorkerBytes : 0ULL;
@@ -647,12 +649,13 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         ? uint64_t{workers} * kRepairWorkerBytes : 0ULL;
     const uint64_t fallbackScratch = (!usePrepareCache && !td->relativeScores)
         ? uint64_t{workers} * kPrefixWorker : 0ULL;
-    // Wave 69 RC: Proven net-winning Clean-Sheet V2 keys:
-    //   - INFER (Keys 0, 16), RECOMPUTE (Keys 13, 19), and CP32 TwoWave MR INFER (Key 22, math == 0).
-    // Keys 1..11, 14, 17, 20, Key 22 (math != 0), Packed segments > 1, relativeScores, and Hier stay on W66 V1.
+    // Wave 70: Full-fleet 19-Key Clean-Sheet V2.2-B5:
+    //   - MR/FLAT INFER (Keys 0..11, 16, 17), MR/FLAT RECOMPUTE (Keys 13, 14, 19, 20),
+    //   - CP32 TwoWave MR INFER (Key 22, math == 0).
+    // Packed segments > 1, relativeScores, Key 22 (math != 0), and Hier stay safely on W66 V1.
     const bool v2SaveOk = (save == SavePolicy::INFER) || (save == SavePolicy::RECOMPUTE);
     const bool v2FamilyOk =
-        ((family == ScheduleFamily::MR || family == ScheduleFamily::FLAT) && math == 0U) ||
+        (family == ScheduleFamily::MR || family == ScheduleFamily::FLAT) ||
         (family == ScheduleFamily::COMM_FALLBACK && legacyTwo && save == SavePolicy::INFER && math == 0U);
     const bool v2Common = v2SaveOk && v2FamilyOk && (segments == 1) && !td->relativeScores && (td->tokens >= 1U) &&
         (!td->useInputStrides || V2StridesSupported(td->inputStrides, td->gateFlags));
@@ -683,7 +686,13 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         const uint64_t r0Ws = a5MixWorkspaceReserve + recurrence + repair + r0Bytes;
         if (r0Ws <= maxTotalWorkspaceBytes) {
             td->wavePlan |= kFlagV2Rank0Ring;
-            activeCacheAndScratch = std::max(activeCacheAndScratch, r0Bytes);
+            if (segments == 1U && !hasTailSplit && !stream && ((uHeads % r0WaveHeads) == 0U)) {
+                activeCacheAndScratch = r0Bytes;
+                td->prepareCacheHeads = 0U;
+                td->prepareCacheChunks = 0U;
+            } else {
+                activeCacheAndScratch = std::max(activeCacheAndScratch, r0Bytes);
+            }
         }
     }
     const bool needMixReserve = repair || usePrepareCache || recurrence || fallbackScratch ||

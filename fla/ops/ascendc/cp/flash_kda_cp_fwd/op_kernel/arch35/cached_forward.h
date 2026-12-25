@@ -85,6 +85,8 @@ constexpr uint32_t kPrefetchOffD = 8 * kKiB;           // [64]      FP32    (256
 constexpr uint32_t kHNdUb = 137 * kKiB;                // [64, 128] BF16 ND (16 KiB; saved caches.h)
 constexpr uint32_t kZNdUb = 153 * kKiB;                // [16, 128] BF16 ND (4 KiB;  saved caches.vNew)
 constexpr uint32_t kRowTmpUb = 157 * kKiB;             // [64]      FP32/BF16 (256 B; stateVFirst transpose)
+constexpr uint32_t kHTransUb = 158 * kKiB;             // [128, 64] BF16 ND (16 KiB; async stateVFirst caches.h)
+static_assert(kHTransUb + kLaneRows * kDim * sizeof(bfloat16_t) <= 248U * kKiB);
 
 // Wave 17C Dual-Stream Block64 Ping-Pong layout (Stream A + Stream B overlapped across Cube & AIV).
 constexpr uint32_t kDsHL1A = 0;                        // [128, 128] BF16 NZ (32 KiB)
@@ -1022,10 +1024,13 @@ __aicore__ inline void StoreInitStateH0(const KcpShmem::GatherForward& p, uint32
     StoreInitStateH0At(p, head, lane, kHUb, kDhUb);
 }
 
-__aicore__ inline void StoreChunkStateH(const KcpShmem::GatherForward& p, uint32_t head, uint32_t chunk, uint32_t lane)
+// Wave 72A: Launch async MTE3 write of caches.h AFTER SendCube<kHReady>() so 16 KiB export
+// overlaps with Cube WH/dH. Uses dedicated MTE3_V(2)/V_MTE3(2) (avoiding ComputeZAndPublish MTE3_V(1))
+// and dedicated kHTransUb [158, 174) KiB (avoiding kDhUb alias when stateVFirst=true).
+__aicore__ inline bool StoreChunkStateH(const KcpShmem::GatherForward& p, uint32_t head, uint32_t chunk, uint32_t lane)
 {
     if (p.caches.h == nullptr || chunk >= p.caches.chunks) {
-        return;
+        return false;
     }
     const uint64_t matrix = static_cast<uint64_t>(chunk) * p.heads + head;
     auto hNd = TileUb<bfloat16_t>(kHNdUb, kLaneRows * kDim);
@@ -1035,25 +1040,47 @@ __aicore__ inline void StoreChunkStateH(const KcpShmem::GatherForward& p, uint32
         hGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(p.caches.h) +
                             matrix * kDim * kDim + lane * kLaneRows * kDim);
         DataCopy(hGm, hNd, kLaneRows * kDim);
-        SetFlag<HardEvent::MTE3_V>(1);
-        WaitFlag<HardEvent::MTE3_V>(1);
-        return;
+        SetFlag<HardEvent::MTE3_V>(2);
+        return true;
     }
     hGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(p.caches.h) +
                         matrix * kDim * kDim + lane * kLaneRows);
-    // kDhUb [32, 48) KiB is dead (previous dH consumed, next kHReady not yet sent to Cube).
-    auto trans = TileUb<bfloat16_t>(kDhUb, kLaneRows * kDim);
+    auto trans = TileUb<bfloat16_t>(kHTransUb, kLaneRows * kDim);
     PipeBarrier<PIPE_V>();
     TransposeHalfStateNdBf16(reinterpret_cast<__ubuf__ uint16_t*>(trans.GetPhyAddr()),
                              reinterpret_cast<__ubuf__ uint16_t*>(hNd.GetPhyAddr()));
-    SetFlag<HardEvent::V_MTE3>(1);
-    WaitFlag<HardEvent::V_MTE3>(1);
+    SetFlag<HardEvent::V_MTE3>(2);
+    WaitFlag<HardEvent::V_MTE3>(2);
     const DataCopyParams vkBf16{static_cast<uint16_t>(kDim), static_cast<uint16_t>(kLaneRows * sizeof(bfloat16_t) / 32U),
                                 0U, static_cast<uint16_t>(kLaneRows * sizeof(bfloat16_t) / 32U)};
     DataCopy(hGm, trans, vkBf16);
-    PipeBarrier<PIPE_MTE3>();
+    SetFlag<HardEvent::MTE3_V>(2);
+    return true;
+}
+
+// Wave 72A: Launch async MTE3 write of caches.vNew AFTER SendCube<kZReady>() so 4 KiB export
+// overlaps with Cube dH/O. Uses dedicated MTE3_V(1) (disjoint from StoreChunkStateH MTE3_V(2))
+// with +0 B UB (kZNdUb [153, 157) KiB stays live until next ComputeZAndPublish).
+__aicore__ inline bool StoreChunkVNew(
+    const KcpShmem::GatherForward& p, uint32_t head, uint32_t tok0, uint32_t length,
+    uint32_t chunk, uint32_t lane)
+{
+    if (p.caches.vNew == nullptr) {
+        return false;
+    }
+    const uint32_t rowBase = chunk * kRows + lane * kHalfRows;
+    const uint32_t validRows = (rowBase < length)
+        ? ((length - rowBase < kHalfRows) ? (length - rowBase) : kHalfRows) : 0U;
+    if (validRows == 0U) {
+        return false;
+    }
+    GlobalTensor<bfloat16_t> vNewGm;
+    vNewGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(p.caches.vNew) +
+                           (static_cast<uint64_t>(head) * p.tokens + tok0 + rowBase) * kDim);
+    vNewGm.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+    DataCopy(vNewGm, TileUb<bfloat16_t>(kZNdUb, kHalfRows * kDim), validRows * kDim);
     SetFlag<HardEvent::MTE3_V>(1);
-    WaitFlag<HardEvent::MTE3_V>(1);
+    return true;
 }
 
 
@@ -1249,9 +1276,9 @@ __aicore__ inline void PackStateToL1(
     auto nz = L1b(kHL1).ReinterpretCast<bfloat16_t>();
     const DataCopyParams move{kDim / stripe, kLaneRows, 0, kLaneRows};
     DataCopy(nz[lane * kLaneRows * stripe], packed, move);
-    if constexpr (SaveFullCache) {
-        StoreChunkStateH(p, head, chunk, lane);
-    }
+    (void)p;
+    (void)head;
+    (void)chunk;
 }
 
 __aicore__ inline void ComputeZ64AndPublish(uint32_t bank, uint32_t lane)
@@ -1335,20 +1362,11 @@ __aicore__ inline void ComputeZAndPublish(
     auto l1 = L1b(kZL1).ReinterpretCast<bfloat16_t>();
     const DataCopyParams write{kDim / stripe, kHalfRows, 1, kHalfRows};
     DataCopy(l1[lane * kHalfRows * stripe], packed, write);
-    if constexpr (SaveFullCache) {
-        const uint32_t rowBase = chunk * kRows + lane * kHalfRows;
-        const uint32_t validRows = (rowBase < length)
-            ? ((length - rowBase < kHalfRows) ? (length - rowBase) : kHalfRows) : 0U;
-        if (p.caches.vNew != nullptr && validRows > 0U) {
-            GlobalTensor<bfloat16_t> vNewGm;
-            vNewGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(p.caches.vNew) +
-                                   (static_cast<uint64_t>(head) * p.tokens + tok0 + rowBase) * kDim);
-            vNewGm.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
-            DataCopy(vNewGm, TileUb<bfloat16_t>(kZNdUb, kHalfRows * kDim), validRows * kDim);
-            SetFlag<HardEvent::MTE3_V>(1);
-            WaitFlag<HardEvent::MTE3_V>(1);
-        }
-    }
+    (void)p;
+    (void)head;
+    (void)tok0;
+    (void)length;
+    (void)chunk;
 }
 
 template<bool PublishNext, bool SaveFullCache = false>
@@ -1400,10 +1418,10 @@ __aicore__ inline void UpdateStateAndMaybePack(
         auto nz = L1b(kHL1).ReinterpretCast<bfloat16_t>();
         const DataCopyParams move{kDim / stripe, kLaneRows, 0, kLaneRows};
         DataCopy(nz[lane * kLaneRows * stripe], packed, move);
-        if constexpr (SaveFullCache) {
-            StoreChunkStateH(p, head, nextChunk, lane);
-        }
     }
+    (void)p;
+    (void)head;
+    (void)nextChunk;
 }
 
 __aicore__ inline void StoreFinalState(const KcpShmem::GatherForward& p, uint32_t segment, uint32_t head, uint32_t lane)
@@ -1562,6 +1580,11 @@ __aicore__ __attribute__((noinline)) void Run(
             PackStateToL1<SaveFullCache>(p, head, cBegin, lane);
         }
         SendCube<kHReady>();
+        bool hStorePending = false;
+        bool vNewPending = false;
+        if constexpr (SaveFullCache) {
+            hStorePending = StoreChunkStateH(p, head, cBegin, lane);
+        }
 
         // Phase A: Block64 main loop.
         if (numPairs > 0U) {
@@ -1629,8 +1652,17 @@ __aicore__ __attribute__((noinline)) void Run(
 
                 WaitCube<kWhReady>();
                 WaitFlag<HardEvent::MTE2_V>(b);
+                if constexpr (SaveFullCache) {
+                    if (vNewPending) {
+                        WaitFlag<HardEvent::MTE3_V>(1);
+                        vNewPending = false;
+                    }
+                }
                 ComputeZAndPublish<SaveFullCache>(p, head, tok0, length, chunk, b, lane);
                 SendCube<kZReady>();
+                if constexpr (SaveFullCache) {
+                    vNewPending = StoreChunkVNew(p, head, tok0, length, chunk, lane);
+                }
 
                 if (!isLast) {
                     const uint32_t nb = 1U - b;
@@ -1652,16 +1684,33 @@ __aicore__ __attribute__((noinline)) void Run(
                 } else {
                     if constexpr (!SaveFullCache) {
                         UpdateStateNzAtAndMaybePack<true, false>(kHUb, kDhUb, dOff, kHPackUb, kHL1, lane);
+                        SetFlag<HardEvent::V_MTE2>(b);
+                        SendCube<kHReady>();
                     } else {
+                        if (hStorePending) {
+                            WaitFlag<HardEvent::MTE3_V>(2);
+                            hStorePending = false;
+                        }
                         UpdateStateAndMaybePack<true, SaveFullCache>(p, head, chunk + 1U, b, lane);
+                        SetFlag<HardEvent::V_MTE2>(b);
+                        SendCube<kHReady>();
+                        hStorePending = StoreChunkStateH(p, head, chunk + 1U, lane);
                     }
-                    SetFlag<HardEvent::V_MTE2>(b);
-                    SendCube<kHReady>();
                 }
             }
 
             WaitFlag<HardEvent::V_MTE2>(0);
             WaitFlag<HardEvent::V_MTE2>(1);
+        }
+        if constexpr (SaveFullCache) {
+            if (vNewPending) {
+                WaitFlag<HardEvent::MTE3_V>(1);
+                vNewPending = false;
+            }
+            if (hStorePending) {
+                WaitFlag<HardEvent::MTE3_V>(2);
+                hStorePending = false;
+            }
         }
 
         PipeBarrier<PIPE_ALL>();

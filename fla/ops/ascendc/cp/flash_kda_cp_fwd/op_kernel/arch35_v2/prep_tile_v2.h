@@ -23,7 +23,7 @@
 #endif
 
 #ifndef KCP_V2_CUBE_SCHUR_T10
-#define KCP_V2_CUBE_SCHUR_T10 1
+#define KCP_V2_CUBE_SCHUR_T10 0
 #endif
 
 #ifndef KCP_V2_SMART_ZONEH_BYPASS
@@ -53,7 +53,9 @@ struct PrepKeyTraits {
     static constexpr bool kSigmoidBeta = kFlex ? true : ((KeyId & 1U) == 0U);
     static constexpr bool kCaptureDiag = (KeyId != 0U);
     static constexpr bool kGuard = (KeyId != 0U);
-    static constexpr bool kCubeSchurT10 = (KCP_V2_CUBE_SCHUR_T10 != 0) && !kFlex && kNormalizeQK;
+    static constexpr bool kGuardNeedsVecCheck =
+        kGuard && (kFlex || kGate != GateKindV2::BoundedSigmoid || !kSigmoidBeta);
+    static constexpr bool kCubeSchurT10 = (KCP_V2_CUBE_SCHUR_T10 != 0);
 };
 
 // ============================================================================
@@ -148,7 +150,9 @@ struct PrepUbMap {
     static constexpr uint32_t kSavedOffBetaF32 = 33U * kKiB;                      // 256 B
     static constexpr uint32_t kSavedOffDiag    = 33U * kKiB + 256U;               // 256 B
     static constexpr uint32_t kSavedDPeer      = kSavedPostP0 + 2U * kSavedSlotBytes; // 246 KiB
-    static constexpr uint32_t kEnd             = kSavedDPeer + 1U * kKiB;         // 247 KiB
+    static constexpr uint32_t kInvQUb1         = kSavedDPeer + 1U * kKiB;         // 247.0 KiB (256 B, inBank=1)
+    static constexpr uint32_t kInvKUb1         = kInvQUb1 + 256U;                 // 247.25 KiB (256 B, inBank=1)
+    static constexpr uint32_t kEnd             = kInvKUb1 + 256U;                 // 247.5 KiB
 
     static constexpr uint32_t SavedKq(uint32_t slot, uint32_t b)
     {
@@ -171,8 +175,27 @@ struct PrepUbMap {
         return kSavedPostP0 + slot * kSavedSlotBytes + kSavedOffDiag + b * 128U;
     }
 
+    template <bool DoubleBuf>
+    __aicore__ static constexpr uint32_t InvQUb(uint32_t inBank)
+    {
+        if constexpr (!DoubleBuf) {
+            return kInvQUb;
+        }
+        return (inBank == 0U) ? kInvQUb : kInvQUb1;
+    }
+    template <bool DoubleBuf>
+    __aicore__ static constexpr uint32_t InvKUb(uint32_t inBank)
+    {
+        if constexpr (!DoubleBuf) {
+            return kInvKUb;
+        }
+        return (inBank == 0U) ? kInvKUb : kInvKUb1;
+    }
+
     static_assert(kStageHalf + 4608U <= kOutStageEnd, "Staging UB overflow");
-    static_assert(kEnd == 247U * 1024U, "PrepTile V2.1 full-duplex AIV UB must be 247.0 KiB");
+    static_assert(kP2BcastL + 4U * kKiB == kP2TNzOut, "PostInv trainAqk staging must not overlap kP2TNzOut");
+    static_assert(kP2TDiag + 4U * kKiB == kP2WorkEnd, "PostInv trainAkk staging must fit in kP2TDiag");
+    static_assert(kEnd == 247U * 1024U + 512U, "PrepTile V2.1 full-duplex AIV UB must be 247.5 KiB");
     static_assert(kEnd <= 248U * 1024U, "PrepTile V2.1 AIV UB exceeds 248 KiB hardware limit");
 };
 
@@ -1252,120 +1275,338 @@ __aicore__ inline __attribute__((always_inline)) void IssueChunkPrefetch(
 //   - betaF32 [32] FP32 at betaF32Ub
 //   - dLocal [128] FP32 (exp(g_total)) at dLocalUb
 // ============================================================================
-// Helper: evaluate gate + 4-chain cumsum for a known static GateKind (avoids runtime branch inside VLOOPV2!)
-template <GateKindV2 GK, bool GateFp32, bool SaveStepForGuard>
-__aicore__ inline __attribute__((always_inline)) void RunGateEvalAndCumsumStatic(
+// Cold helper: ONLY called when needRepair == true (0.001% extreme inputs: G_local < -72, DirectLog > 0, |beta| > 1, |qScale| > 4).
+// Re-evaluates per-step gate values from untouched raw gBase -> kWorkHsTmp so RunP0RepairChunk runs unchanged.
+template <GateKindV2 GK, bool GateFp32>
+__aicore__ inline void RunGateEvalPerStepForRepair(
     uint32_t gBase, uint32_t dtUb, uint32_t validRows, float alpha, float lowerBound)
 {
     __ubuf__ float* dstEven = UbPtr<float>(PrepUbMap::kWorkHsTmp);
     __ubuf__ float* dstOdd  = UbPtr<float>(PrepUbMap::kWorkHsTmp + 8U * 1024U);
     __ubuf__ float* dtPtr   = UbPtr<float>(dtUb);
-    if constexpr (SaveStepForGuard) {
-        // Step 1: evaluate per-step (e, o) -> kWorkHsTmp (non-overlapping with gBase!),
-        // then Step 2: 4-chain prefix sum -> gBase (preserving per-step in kWorkHsTmp for cold Repair!).
-        __VEC_SCOPE__ {
-            MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
-            MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
-            RegTensor<float> be, bo, lower, zero, thresh, limit, posEx;
-            Duplicate(posEx, 0.0f);
-            if constexpr (GK != GateKindV2::DirectLog) {
-                DataCopy<float, LoadDist::DIST_DINTLV_B32>(be, bo, dtPtr);
-            }
-            if constexpr (GK == GateKindV2::BoundedSigmoid) {
-                Duplicate(lower, lowerBound);
-            }
-            if constexpr (GK == GateKindV2::Softplus) {
-                Duplicate(zero, 0.0f);
-                Duplicate(thresh, -16.0f);
-                Duplicate(limit, 88.72283f);
-            }
-            for (uint16_t r = 0U; r < static_cast<uint16_t>(kChunkRows); ++r) {
-                RegTensor<float> e, o;
-                if (r < static_cast<uint16_t>(validRows)) {
-                    if constexpr (GateFp32) {
-                        DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + r * kDim);
-                    } else {
-                        RegTensor<bfloat16_t> raw;
-                        DataCopy(raw, UbPtr<bfloat16_t>(gBase) + r * kDim);
-                        Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
-                        Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
-                    }
-                    if constexpr (GK == GateKindV2::BoundedSigmoid) {
-                        Add(e, e, be, all32); Add(o, o, bo, all32);
-                        Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
-                        Exp(e, e, all32); Exp(o, o, all32);
-                        Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
-                        Div(e, lower, e, all32); Div(o, lower, o, all32);
-                    } else if constexpr (GK == GateKindV2::Softplus) {
-                        Add(e, e, be, all32); Add(o, o, bo, all32);
-                        {
-                            MaskReg small; RegTensor<float> u, sum, res, pos;
-                            Compare<float, CMPMODE::LT>(small, e, thresh, all32);
-                            Max(pos, e, zero, all32); Abs(u, e, all32);
-                            FusedExpSub(u, zero, u, all32);
-                            Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                            Sub(res, u, res, all32); Div(res, res, sum, all32);
-                            Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                            Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
-                            Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                            Exp(u, u, all32); Muls(e, u, -1.0f, all32);
-                        }
-                        {
-                            MaskReg small; RegTensor<float> u, sum, res, pos;
-                            Compare<float, CMPMODE::LT>(small, o, thresh, all32);
-                            Max(pos, o, zero, all32); Abs(u, o, all32);
-                            FusedExpSub(u, zero, u, all32);
-                            Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                            Sub(res, u, res, all32); Div(res, res, sum, all32);
-                            Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                            Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
-                            Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                            Exp(u, u, all32); Muls(o, u, -1.0f, all32);
-                        }
-                    } else {
-                        Max(posEx, posEx, e, all32);
-                        Max(posEx, posEx, o, all32);
-                    }
+    __VEC_SCOPE__ {
+        MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
+        MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
+        RegTensor<float> be, bo, lower, zero, thresh, limit;
+        if constexpr (GK != GateKindV2::DirectLog) {
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(be, bo, dtPtr);
+        }
+        if constexpr (GK == GateKindV2::BoundedSigmoid) {
+            Duplicate(lower, lowerBound);
+        }
+        if constexpr (GK == GateKindV2::Softplus) {
+            Duplicate(zero, 0.0f);
+            Duplicate(thresh, -16.0f);
+            Duplicate(limit, 88.72283f);
+        }
+        for (uint16_t r = 0U; r < static_cast<uint16_t>(kChunkRows); ++r) {
+            RegTensor<float> e, o;
+            if (r < static_cast<uint16_t>(validRows)) {
+                if constexpr (GateFp32) {
+                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + r * kDim);
                 } else {
-                    Duplicate(e, 0.0f);
-                    Duplicate(o, 0.0f);
+                    RegTensor<bfloat16_t> raw;
+                    DataCopy(raw, UbPtr<bfloat16_t>(gBase) + r * kDim);
+                    Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
+                    Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
                 }
-                DataCopy(dstEven + r * 64U, e, all32);
-                DataCopy(dstOdd  + r * 64U, o, all32);
-            }
-            if constexpr (GK == GateKindV2::DirectLog) {
-                ReduceMax(posEx, posEx, all32);
-                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), posEx, all32);
+                if constexpr (GK == GateKindV2::BoundedSigmoid) {
+                    Add(e, e, be, all32); Add(o, o, bo, all32);
+                    Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
+                    Exp(e, e, all32); Exp(o, o, all32);
+                    Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
+                    Div(e, lower, e, all32); Div(o, lower, o, all32);
+                } else if constexpr (GK == GateKindV2::Softplus) {
+                    Add(e, e, be, all32); Add(o, o, bo, all32);
+                    {
+                        MaskReg small; RegTensor<float> u, sum, res, pos;
+                        Compare<float, CMPMODE::LT>(small, e, thresh, all32);
+                        Max(pos, e, zero, all32); Abs(u, e, all32);
+                        FusedExpSub(u, zero, u, all32);
+                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                        Sub(res, u, res, all32); Div(res, res, sum, all32);
+                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
+                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                        Exp(u, u, all32); Muls(e, u, -1.0f, all32);
+                    }
+                    {
+                        MaskReg small; RegTensor<float> u, sum, res, pos;
+                        Compare<float, CMPMODE::LT>(small, o, thresh, all32);
+                        Max(pos, o, zero, all32); Abs(u, o, all32);
+                        FusedExpSub(u, zero, u, all32);
+                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                        Sub(res, u, res, all32); Div(res, res, sum, all32);
+                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
+                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                        Exp(u, u, all32); Muls(o, u, -1.0f, all32);
+                    }
+                }
             } else {
-                Duplicate(posEx, 0.0f);
-                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), posEx, all32);
+                Duplicate(e, 0.0f);
+                Duplicate(o, 0.0f);
+            }
+            DataCopy(dstEven + r * 64U, e, all32);
+            DataCopy(dstOdd  + r * 64U, o, all32);
+        }
+    }
+    PipeBarrier<PIPE_V>();
+}
+
+// Hot 1-pass fused Gate Evaluation + Deterministic 4-Chain Register Cumsum (reads raw gBase RO -> prefix sums in kWorkHsTmp).
+// When TrackExcess == true, tracks DirectLog > 0 / G_local < -72 in registers with ZERO extra UB traffic!
+template <GateKindV2 GK, bool GateFp32, bool TrackExcess, bool ReduceInGate>
+__aicore__ inline __attribute__((always_inline)) void RunGateEvalAndCumsum1Pass(
+    uint32_t gBase, uint32_t dtUb, uint32_t validRows, float alpha, float lowerBound)
+{
+    __ubuf__ float* dstEven = UbPtr<float>(PrepUbMap::kWorkHsTmp);
+    __ubuf__ float* dstOdd  = UbPtr<float>(PrepUbMap::kWorkHsTmp + 8U * 1024U);
+    __ubuf__ float* dtPtr   = UbPtr<float>(dtUb);
+    __VEC_SCOPE__ {
+        MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
+        MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
+        RegTensor<float> be, bo, lower, zero, thresh, limit, posEx;
+        RegTensor<float> acc0e, acc0o, acc1e, acc1o;
+        Duplicate(acc0e, 0.0f); Duplicate(acc0o, 0.0f);
+        Duplicate(acc1e, 0.0f); Duplicate(acc1o, 0.0f);
+        if constexpr (TrackExcess && GK == GateKindV2::DirectLog) {
+            Duplicate(posEx, 0.0f);
+        }
+        if constexpr (GK != GateKindV2::DirectLog) {
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(be, bo, dtPtr);
+        }
+        if constexpr (GK == GateKindV2::BoundedSigmoid) {
+            Duplicate(lower, lowerBound);
+        }
+        if constexpr (GK == GateKindV2::Softplus) {
+            Duplicate(zero, 0.0f);
+            Duplicate(thresh, -16.0f);
+            Duplicate(limit, 88.72283f);
+        }
+        if (validRows == kChunkRows) {
+            // Fast hot path (branch-free -> hardware VLOOPV2_V310!)
+            for (uint16_t i = 0U; i < 16U; ++i) {
+                RegTensor<float> e, o;
+                // Band 0: row i
+                if constexpr (GateFp32) {
+                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + i * kDim);
+                } else {
+                    RegTensor<bfloat16_t> raw;
+                    DataCopy(raw, UbPtr<bfloat16_t>(gBase) + i * kDim);
+                    Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
+                    Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
+                }
+                if constexpr (GK == GateKindV2::BoundedSigmoid) {
+                    Add(e, e, be, all32); Add(o, o, bo, all32);
+                    Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
+                    Exp(e, e, all32); Exp(o, o, all32);
+                    Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
+                    Div(e, lower, e, all32); Div(o, lower, o, all32);
+                } else if constexpr (GK == GateKindV2::Softplus) {
+                    Add(e, e, be, all32); Add(o, o, bo, all32);
+                    {
+                        MaskReg small; RegTensor<float> u, sum, res, pos;
+                        Compare<float, CMPMODE::LT>(small, e, thresh, all32);
+                        Max(pos, e, zero, all32); Abs(u, e, all32);
+                        FusedExpSub(u, zero, u, all32);
+                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                        Sub(res, u, res, all32); Div(res, res, sum, all32);
+                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
+                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                        Exp(u, u, all32); Muls(e, u, -1.0f, all32);
+                    }
+                    {
+                        MaskReg small; RegTensor<float> u, sum, res, pos;
+                        Compare<float, CMPMODE::LT>(small, o, thresh, all32);
+                        Max(pos, o, zero, all32); Abs(u, o, all32);
+                        FusedExpSub(u, zero, u, all32);
+                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                        Sub(res, u, res, all32); Div(res, res, sum, all32);
+                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
+                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                        Exp(u, u, all32); Muls(o, u, -1.0f, all32);
+                    }
+                } else if constexpr (TrackExcess) {
+                    Max(posEx, posEx, e, all32);
+                    Max(posEx, posEx, o, all32);
+                }
+                Add(acc0e, acc0e, e, all32);
+                Add(acc0o, acc0o, o, all32);
+                DataCopy(dstEven + i * 64U, acc0e, all32);
+                DataCopy(dstOdd  + i * 64U, acc0o, all32);
+
+                // Band 1: row i + 16
+                const uint16_t r1 = static_cast<uint16_t>(i + 16U);
+                if constexpr (GateFp32) {
+                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + r1 * kDim);
+                } else {
+                    RegTensor<bfloat16_t> raw;
+                    DataCopy(raw, UbPtr<bfloat16_t>(gBase) + r1 * kDim);
+                    Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
+                    Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
+                }
+                if constexpr (GK == GateKindV2::BoundedSigmoid) {
+                    Add(e, e, be, all32); Add(o, o, bo, all32);
+                    Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
+                    Exp(e, e, all32); Exp(o, o, all32);
+                    Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
+                    Div(e, lower, e, all32); Div(o, lower, o, all32);
+                } else if constexpr (GK == GateKindV2::Softplus) {
+                    Add(e, e, be, all32); Add(o, o, bo, all32);
+                    {
+                        MaskReg small; RegTensor<float> u, sum, res, pos;
+                        Compare<float, CMPMODE::LT>(small, e, thresh, all32);
+                        Max(pos, e, zero, all32); Abs(u, e, all32);
+                        FusedExpSub(u, zero, u, all32);
+                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                        Sub(res, u, res, all32); Div(res, res, sum, all32);
+                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
+                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                        Exp(u, u, all32); Muls(e, u, -1.0f, all32);
+                    }
+                    {
+                        MaskReg small; RegTensor<float> u, sum, res, pos;
+                        Compare<float, CMPMODE::LT>(small, o, thresh, all32);
+                        Max(pos, o, zero, all32); Abs(u, o, all32);
+                        FusedExpSub(u, zero, u, all32);
+                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                        Sub(res, u, res, all32); Div(res, res, sum, all32);
+                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
+                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                        Exp(u, u, all32); Muls(o, u, -1.0f, all32);
+                    }
+                } else if constexpr (TrackExcess) {
+                    Max(posEx, posEx, e, all32);
+                    Max(posEx, posEx, o, all32);
+                }
+                Add(acc1e, acc1e, e, all32);
+                Add(acc1o, acc1o, o, all32);
+                DataCopy(dstEven + r1 * 64U, acc1e, all32);
+                DataCopy(dstOdd  + r1 * 64U, acc1o, all32);
+            }
+        } else {
+            for (uint16_t i = 0U; i < 16U; ++i) {
+                {
+                    RegTensor<float> e, o;
+                    if (i < static_cast<uint16_t>(validRows)) {
+                        if constexpr (GateFp32) {
+                            DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + i * kDim);
+                        } else {
+                            RegTensor<bfloat16_t> raw;
+                            DataCopy(raw, UbPtr<bfloat16_t>(gBase) + i * kDim);
+                            Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
+                            Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
+                        }
+                        if constexpr (GK == GateKindV2::BoundedSigmoid) {
+                            Add(e, e, be, all32); Add(o, o, bo, all32);
+                            Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
+                            Exp(e, e, all32); Exp(o, o, all32);
+                            Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
+                            Div(e, lower, e, all32); Div(o, lower, o, all32);
+                        } else if constexpr (GK == GateKindV2::Softplus) {
+                            Add(e, e, be, all32); Add(o, o, bo, all32);
+                            {
+                                MaskReg small; RegTensor<float> u, sum, res, pos;
+                                Compare<float, CMPMODE::LT>(small, e, thresh, all32);
+                                Max(pos, e, zero, all32); Abs(u, e, all32);
+                                FusedExpSub(u, zero, u, all32);
+                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                                Sub(res, u, res, all32); Div(res, res, sum, all32);
+                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
+                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                                Exp(u, u, all32); Muls(e, u, -1.0f, all32);
+                            }
+                            {
+                                MaskReg small; RegTensor<float> u, sum, res, pos;
+                                Compare<float, CMPMODE::LT>(small, o, thresh, all32);
+                                Max(pos, o, zero, all32); Abs(u, o, all32);
+                                FusedExpSub(u, zero, u, all32);
+                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                                Sub(res, u, res, all32); Div(res, res, sum, all32);
+                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
+                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                                Exp(u, u, all32); Muls(o, u, -1.0f, all32);
+                            }
+                        } else if constexpr (TrackExcess) {
+                            Max(posEx, posEx, e, all32);
+                            Max(posEx, posEx, o, all32);
+                        }
+                        Add(acc0e, acc0e, e, all32);
+                        Add(acc0o, acc0o, o, all32);
+                    }
+                    DataCopy(dstEven + i * 64U, acc0e, all32);
+                    DataCopy(dstOdd  + i * 64U, acc0o, all32);
+                }
+                const uint16_t r1 = static_cast<uint16_t>(i + 16U);
+                {
+                    RegTensor<float> e, o;
+                    if (r1 < static_cast<uint16_t>(validRows)) {
+                        if constexpr (GateFp32) {
+                            DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + r1 * kDim);
+                        } else {
+                            RegTensor<bfloat16_t> raw;
+                            DataCopy(raw, UbPtr<bfloat16_t>(gBase) + r1 * kDim);
+                            Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
+                            Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
+                        }
+                        if constexpr (GK == GateKindV2::BoundedSigmoid) {
+                            Add(e, e, be, all32); Add(o, o, bo, all32);
+                            Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
+                            Exp(e, e, all32); Exp(o, o, all32);
+                            Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
+                            Div(e, lower, e, all32); Div(o, lower, o, all32);
+                        } else if constexpr (GK == GateKindV2::Softplus) {
+                            Add(e, e, be, all32); Add(o, o, bo, all32);
+                            {
+                                MaskReg small; RegTensor<float> u, sum, res, pos;
+                                Compare<float, CMPMODE::LT>(small, e, thresh, all32);
+                                Max(pos, e, zero, all32); Abs(u, e, all32);
+                                FusedExpSub(u, zero, u, all32);
+                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                                Sub(res, u, res, all32); Div(res, res, sum, all32);
+                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
+                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                                Exp(u, u, all32); Muls(e, u, -1.0f, all32);
+                            }
+                            {
+                                MaskReg small; RegTensor<float> u, sum, res, pos;
+                                Compare<float, CMPMODE::LT>(small, o, thresh, all32);
+                                Max(pos, o, zero, all32); Abs(u, o, all32);
+                                FusedExpSub(u, zero, u, all32);
+                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
+                                Sub(res, u, res, all32); Div(res, res, sum, all32);
+                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
+                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
+                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
+                                Exp(u, u, all32); Muls(o, u, -1.0f, all32);
+                            }
+                        } else if constexpr (TrackExcess) {
+                            Max(posEx, posEx, e, all32);
+                            Max(posEx, posEx, o, all32);
+                        }
+                        Add(acc1e, acc1e, e, all32);
+                        Add(acc1o, acc1o, o, all32);
+                    }
+                    DataCopy(dstEven + r1 * 64U, acc1e, all32);
+                    DataCopy(dstOdd  + r1 * 64U, acc1o, all32);
+                }
             }
         }
-        PipeBarrier<PIPE_V>();
-        // Prefix sum per-step (kWorkHsTmp) -> gBase (preserving kWorkHsTmp intact for cold Repair!)
-        __ubuf__ float* pfxEven = UbPtr<float>(gBase);
-        __ubuf__ float* pfxOdd  = UbPtr<float>(gBase + 8U * 1024U);
-        __VEC_SCOPE__ {
-            MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
-            RegTensor<float> acc0e, acc0o, acc1e, acc1o;
-            Duplicate(acc0e, 0.0f); Duplicate(acc0o, 0.0f);
-            Duplicate(acc1e, 0.0f); Duplicate(acc1o, 0.0f);
-            for (uint16_t i = 0U; i < 16U; ++i) {
-                RegTensor<float> e0, o0, e1, o1;
-                DataCopy(e0, dstEven + i * 64U);
-                DataCopy(o0, dstOdd  + i * 64U);
-                DataCopy(e1, dstEven + (i + 16U) * 64U);
-                DataCopy(o1, dstOdd  + (i + 16U) * 64U);
-                Add(acc0e, acc0e, e0, all32); Add(acc0o, acc0o, o0, all32);
-                Add(acc1e, acc1e, e1, all32); Add(acc1o, acc1o, o1, all32);
-                DataCopy(pfxEven + i * 64U,         acc0e, all32);
-                DataCopy(pfxOdd  + i * 64U,         acc0o, all32);
-                DataCopy(pfxEven + (i + 16U) * 64U, acc1e, all32);
-                DataCopy(pfxOdd  + (i + 16U) * 64U, acc1o, all32);
-            }
-            if constexpr (GK != GateKindV2::BoundedSigmoid) {
-                RegTensor<float> totE, totO, mn, ex;
-                DataCopy(ex, UbPtr<float>(PrepUbMap::kGuardExcessUb));
+        if constexpr (TrackExcess) {
+            if constexpr (GK == GateKindV2::BoundedSigmoid) {
+                RegTensor<float> ex;
+                Duplicate(ex, 0.0f);
+                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), ex, all32);
+            } else {
+                RegTensor<float> totE, totO, mn;
                 Add(totE, acc0e, acc1e, all32);
                 Add(totO, acc0o, acc1o, all32);
                 Min(mn, acc0e, acc0o, all32);
@@ -1375,14 +1616,16 @@ __aicore__ inline __attribute__((always_inline)) void RunGateEvalAndCumsumStatic
                 Min(mn, mn, totO,  all32);
                 Muls(mn, mn, -1.0f, all32);
                 Adds(mn, mn, -72.0f, all32);
-                Max(ex, ex, mn, all32);
-                ReduceMax(ex, ex, all32);
-                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), ex, all32);
+                if constexpr (GK == GateKindV2::DirectLog) {
+                    Max(mn, mn, posEx, all32);
+                }
+                if constexpr (ReduceInGate) {
+                    ReduceMax(mn, mn, all32);
+                }
+                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), mn, all32);
             }
         }
-        return;
     }
-    (void)gBase; (void)dtUb; (void)validRows; (void)alpha; (void)lowerBound;
 }
 
 template <uint32_t KeyId, bool GateFp32, bool BetaFp32, bool WriteTrainAux = false>
@@ -1402,7 +1645,7 @@ __aicore__ inline __attribute__((always_inline)) bool RunP0GateNormTreeCumsum(
     const uint32_t bRawUb = inBase + PrepUbMap::kInOffAux + PrepUbMap::kAuxOffBetaRaw;
     const uint32_t dtUb   = PrepUbMap::kInput + PrepUbMap::kInOffAux + PrepUbMap::kAuxOffDtBias;
 
-    // 1. Tail zero-padding when validRows < 32
+    // 1. Tail padding (zero Q/K/V, pad G with -Inf for BoundedSigmoid or 0.0 for DirectLog/Softplus)
     if (validRows < kChunkRows) {
         const uint32_t padRows = kChunkRows - validRows;
         Duplicate(UbT<uint16_t>(qUb + validRows * kDim * 2U, padRows * kDim), static_cast<uint16_t>(0), padRows * kDim);
@@ -1422,253 +1665,27 @@ __aicore__ inline __attribute__((always_inline)) bool RunP0GateNormTreeCumsum(
         PipeBarrier<PIPE_V>();
     }
 
-    if constexpr (Traits::kGuard) {
-        if constexpr (Traits::kFlex) {
-            if (gateKind == GateKindV2::BoundedSigmoid) {
-                RunGateEvalAndCumsumStatic<GateKindV2::BoundedSigmoid, GateFp32, true>(gBase, dtUb, validRows, alpha, lowerBound);
-            } else if (gateKind == GateKindV2::DirectLog) {
-                RunGateEvalAndCumsumStatic<GateKindV2::DirectLog, GateFp32, true>(gBase, dtUb, validRows, alpha, lowerBound);
-            } else {
-                RunGateEvalAndCumsumStatic<GateKindV2::Softplus, GateFp32, true>(gBase, dtUb, validRows, alpha, lowerBound);
-            }
+    // Early V_S(0) signal for static SigmoidBeta keys (Keys 4/6/8/10): hides V_S latency behind Beta + L2Norm Pass 1!
+    constexpr bool kEarlyVsAfterGate = Traits::kGuardNeedsVecCheck && !Traits::kFlex && Traits::kSigmoidBeta;
+
+    // 2+3. Hot 1-Pass Speculative Gate Evaluation + Deterministic 4-Chain Register Cumsum!
+    //      Reads raw gBase RO -> writes prefix sums directly into kWorkHsTmp (0 2-pass traffic, 0 16 KiB copy, 0 MTE3_V stall!).
+    if constexpr (Traits::kFlex) {
+        if (gateKind == GateKindV2::BoundedSigmoid) {
+            RunGateEvalAndCumsum1Pass<GateKindV2::BoundedSigmoid, GateFp32, true, false>(gBase, dtUb, validRows, alpha, lowerBound);
+        } else if (gateKind == GateKindV2::DirectLog) {
+            RunGateEvalAndCumsum1Pass<GateKindV2::DirectLog, GateFp32, true, false>(gBase, dtUb, validRows, alpha, lowerBound);
         } else {
-            RunGateEvalAndCumsumStatic<Traits::kGate, GateFp32, true>(gBase, dtUb, validRows, alpha, lowerBound);
+            RunGateEvalAndCumsum1Pass<GateKindV2::Softplus, GateFp32, true, false>(gBase, dtUb, validRows, alpha, lowerBound);
         }
     } else {
-
-    // 2+3. Fused Gate Evaluation (Key 0/6/8) + Deterministic 4-Chain Register Cumsum!
-    //      4 independent FP32 accumulators (Band 0 even/odd, Band 1 even/odd) hide 100% of Add latency
-    //      with ZERO Hillis-Steele UB ping-pong (saves 256 UB loads + 256 UB stores + 4 LocalMemBars / chunk!).
-    __ubuf__ float* dstEven = UbPtr<float>(PrepUbMap::kWorkHsTmp);
-    __ubuf__ float* dstOdd  = UbPtr<float>(PrepUbMap::kWorkHsTmp + 8U * 1024U);
-    __ubuf__ float* dtPtr   = UbPtr<float>(dtUb);
-    __VEC_SCOPE__ {
-        MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
-        MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
-        RegTensor<float> be, bo, lower, zero, thresh, limit;
-        RegTensor<float> acc0e, acc0o, acc1e, acc1o;
-        Duplicate(acc0e, 0.0f); Duplicate(acc0o, 0.0f);
-        Duplicate(acc1e, 0.0f); Duplicate(acc1o, 0.0f);
-        if constexpr (Traits::kGate != GateKindV2::DirectLog) {
-            DataCopy<float, LoadDist::DIST_DINTLV_B32>(be, bo, dtPtr);
-        }
-        if constexpr (Traits::kGate == GateKindV2::BoundedSigmoid) {
-            Duplicate(lower, lowerBound);
-        }
-        if constexpr (Traits::kGate == GateKindV2::Softplus) {
-            Duplicate(zero, 0.0f);
-            Duplicate(thresh, -16.0f);
-            Duplicate(limit, 88.72283f);
-        }
-        if (validRows == kChunkRows) {
-            // Fast hot path (branch-free -> hardware VLOOPV2_V310!)
-            for (uint16_t i = 0U; i < 16U; ++i) {
-                RegTensor<float> e, o;
-                // Band 0: row i
-                if constexpr (GateFp32) {
-                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + i * kDim);
-                } else {
-                    RegTensor<bfloat16_t> raw;
-                    DataCopy(raw, UbPtr<bfloat16_t>(gBase) + i * kDim);
-                    Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
-                    Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
-                }
-                if constexpr (Traits::kGate == GateKindV2::BoundedSigmoid) {
-                    Add(e, e, be, all32); Add(o, o, bo, all32);
-                    Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
-                    Exp(e, e, all32); Exp(o, o, all32);
-                    Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
-                    Div(e, lower, e, all32); Div(o, lower, o, all32);
-                } else if constexpr (Traits::kGate == GateKindV2::Softplus) {
-                    Add(e, e, be, all32); Add(o, o, bo, all32);
-                    {
-                        MaskReg small; RegTensor<float> u, sum, res, pos;
-                        Compare<float, CMPMODE::LT>(small, e, thresh, all32);
-                        Max(pos, e, zero, all32); Abs(u, e, all32);
-                        FusedExpSub(u, zero, u, all32);
-                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                        Sub(res, u, res, all32); Div(res, res, sum, all32);
-                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
-                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                        Exp(u, u, all32); Muls(e, u, -1.0f, all32);
-                    }
-                    {
-                        MaskReg small; RegTensor<float> u, sum, res, pos;
-                        Compare<float, CMPMODE::LT>(small, o, thresh, all32);
-                        Max(pos, o, zero, all32); Abs(u, o, all32);
-                        FusedExpSub(u, zero, u, all32);
-                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                        Sub(res, u, res, all32); Div(res, res, sum, all32);
-                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
-                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                        Exp(u, u, all32); Muls(o, u, -1.0f, all32);
-                    }
-                }
-                Add(acc0e, acc0e, e, all32);
-                Add(acc0o, acc0o, o, all32);
-                DataCopy(dstEven + i * 64U, acc0e, all32);
-                DataCopy(dstOdd  + i * 64U, acc0o, all32);
-
-                // Band 1: row i + 16
-                const uint16_t r1 = static_cast<uint16_t>(i + 16U);
-                if constexpr (GateFp32) {
-                    DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + r1 * kDim);
-                } else {
-                    RegTensor<bfloat16_t> raw;
-                    DataCopy(raw, UbPtr<bfloat16_t>(gBase) + r1 * kDim);
-                    Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
-                    Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
-                }
-                if constexpr (Traits::kGate == GateKindV2::BoundedSigmoid) {
-                    Add(e, e, be, all32); Add(o, o, bo, all32);
-                    Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
-                    Exp(e, e, all32); Exp(o, o, all32);
-                    Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
-                    Div(e, lower, e, all32); Div(o, lower, o, all32);
-                } else if constexpr (Traits::kGate == GateKindV2::Softplus) {
-                    Add(e, e, be, all32); Add(o, o, bo, all32);
-                    {
-                        MaskReg small; RegTensor<float> u, sum, res, pos;
-                        Compare<float, CMPMODE::LT>(small, e, thresh, all32);
-                        Max(pos, e, zero, all32); Abs(u, e, all32);
-                        FusedExpSub(u, zero, u, all32);
-                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                        Sub(res, u, res, all32); Div(res, res, sum, all32);
-                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
-                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                        Exp(u, u, all32); Muls(e, u, -1.0f, all32);
-                    }
-                    {
-                        MaskReg small; RegTensor<float> u, sum, res, pos;
-                        Compare<float, CMPMODE::LT>(small, o, thresh, all32);
-                        Max(pos, o, zero, all32); Abs(u, o, all32);
-                        FusedExpSub(u, zero, u, all32);
-                        Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                        Sub(res, u, res, all32); Div(res, res, sum, all32);
-                        Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                        Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
-                        Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                        Exp(u, u, all32); Muls(o, u, -1.0f, all32);
-                    }
-                }
-                Add(acc1e, acc1e, e, all32);
-                Add(acc1o, acc1o, o, all32);
-                DataCopy(dstEven + r1 * 64U, acc1e, all32);
-                DataCopy(dstOdd  + r1 * 64U, acc1o, all32);
-            }
-        } else {
-            for (uint16_t i = 0U; i < 16U; ++i) {
-                // Band 0: row r0 = i
-                {
-                    RegTensor<float> e, o;
-                    if (i < static_cast<uint16_t>(validRows)) {
-                        if constexpr (GateFp32) {
-                            DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + i * kDim);
-                        } else {
-                            RegTensor<bfloat16_t> raw;
-                            DataCopy(raw, UbPtr<bfloat16_t>(gBase) + i * kDim);
-                            Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
-                            Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
-                        }
-                        if constexpr (Traits::kGate == GateKindV2::BoundedSigmoid) {
-                            Add(e, e, be, all32); Add(o, o, bo, all32);
-                            Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
-                            Exp(e, e, all32); Exp(o, o, all32);
-                            Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
-                            Div(e, lower, e, all32); Div(o, lower, o, all32);
-                        } else if constexpr (Traits::kGate == GateKindV2::Softplus) {
-                            Add(e, e, be, all32); Add(o, o, bo, all32);
-                            {
-                                MaskReg small; RegTensor<float> u, sum, res, pos;
-                                Compare<float, CMPMODE::LT>(small, e, thresh, all32);
-                                Max(pos, e, zero, all32); Abs(u, e, all32);
-                                FusedExpSub(u, zero, u, all32);
-                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                                Sub(res, u, res, all32); Div(res, res, sum, all32);
-                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
-                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                                Exp(u, u, all32); Muls(e, u, -1.0f, all32);
-                            }
-                            {
-                                MaskReg small; RegTensor<float> u, sum, res, pos;
-                                Compare<float, CMPMODE::LT>(small, o, thresh, all32);
-                                Max(pos, o, zero, all32); Abs(u, o, all32);
-                                FusedExpSub(u, zero, u, all32);
-                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                                Sub(res, u, res, all32); Div(res, res, sum, all32);
-                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
-                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                                Exp(u, u, all32); Muls(o, u, -1.0f, all32);
-                            }
-                        }
-                        Add(acc0e, acc0e, e, all32);
-                        Add(acc0o, acc0o, o, all32);
-                    }
-                    DataCopy(dstEven + i * 64U, acc0e, all32);
-                    DataCopy(dstOdd  + i * 64U, acc0o, all32);
-                }
-                // Band 1: row r1 = i + 16
-                {
-                    const uint16_t r1 = static_cast<uint16_t>(i + 16U);
-                    RegTensor<float> e, o;
-                    if (r1 < static_cast<uint16_t>(validRows)) {
-                        if constexpr (GateFp32) {
-                            DataCopy<float, LoadDist::DIST_DINTLV_B32>(e, o, UbPtr<float>(gBase) + r1 * kDim);
-                        } else {
-                            RegTensor<bfloat16_t> raw;
-                            DataCopy(raw, UbPtr<bfloat16_t>(gBase) + r1 * kDim);
-                            Cast<float, bfloat16_t, kBf2fZero>(e, raw, all16);
-                            Cast<float, bfloat16_t, kBf2fOne>(o, raw, all16);
-                        }
-                        if constexpr (Traits::kGate == GateKindV2::BoundedSigmoid) {
-                            Add(e, e, be, all32); Add(o, o, bo, all32);
-                            Muls(e, e, alpha, all32); Muls(o, o, alpha, all32);
-                            Exp(e, e, all32); Exp(o, o, all32);
-                            Adds(e, e, 1.0f, all32); Adds(o, o, 1.0f, all32);
-                            Div(e, lower, e, all32); Div(o, lower, o, all32);
-                        } else if constexpr (Traits::kGate == GateKindV2::Softplus) {
-                            Add(e, e, be, all32); Add(o, o, bo, all32);
-                            {
-                                MaskReg small; RegTensor<float> u, sum, res, pos;
-                                Compare<float, CMPMODE::LT>(small, e, thresh, all32);
-                                Max(pos, e, zero, all32); Abs(u, e, all32);
-                                FusedExpSub(u, zero, u, all32);
-                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                                Sub(res, u, res, all32); Div(res, res, sum, all32);
-                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, e, u, small);
-                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                                Exp(u, u, all32); Muls(e, u, -1.0f, all32);
-                            }
-                            {
-                                MaskReg small; RegTensor<float> u, sum, res, pos;
-                                Compare<float, CMPMODE::LT>(small, o, thresh, all32);
-                                Max(pos, o, zero, all32); Abs(u, o, all32);
-                                FusedExpSub(u, zero, u, all32);
-                                Adds(sum, u, 1.0f, all32); Adds(res, sum, -1.0f, all32);
-                                Sub(res, u, res, all32); Div(res, res, sum, all32);
-                                Ln(u, sum, all32); Add(u, u, res, all32); Add(u, u, pos, all32);
-                                Select(u, limit, u, small); Ln(u, u, all32); Select(u, o, u, small);
-                                Adds(u, u, alpha, all32); Min(u, u, limit, all32);
-                                Exp(u, u, all32); Muls(o, u, -1.0f, all32);
-                            }
-                        }
-                        Add(acc1e, acc1e, e, all32);
-                        Add(acc1o, acc1o, o, all32);
-                    }
-                    DataCopy(dstEven + r1 * 64U, acc1e, all32);
-                    DataCopy(dstOdd  + r1 * 64U, acc1o, all32);
-                }
-            }
-        }
+        RunGateEvalAndCumsum1Pass<Traits::kGate, GateFp32, Traits::kGuardNeedsVecCheck, kEarlyVsAfterGate>(gBase, dtUb, validRows, alpha, lowerBound);
     }
-
-    } // end else (!Traits::kGuard)
+    if constexpr (kEarlyVsAfterGate) {
+        SetFlag<HardEvent::V_S>(0);
+    } else if constexpr (Traits::kGuardNeedsVecCheck) {
+        PipeBarrier<PIPE_V>();
+    }
 
     // 4. Beta activation (Sigmoid + tail zero mask)
     __VEC_SCOPE__ {
@@ -1699,26 +1716,32 @@ __aicore__ inline __attribute__((always_inline)) bool RunP0GateNormTreeCumsum(
         uint32_t cnt32 = kChunkRows;
         MaskReg m32 = UpdateMask<float>(cnt32);
         DataCopy(UbPtr<float>(betaF32Ub), x, m32);
-        if constexpr (Traits::kGuard) {
+        if constexpr (Traits::kGuardNeedsVecCheck && !kEarlyVsAfterGate) {
+            RegTensor<float> ex;
+            DataCopy(ex, UbPtr<float>(PrepUbMap::kGuardExcessUb));
             if (!doSigBeta) {
-                RegTensor<float> bx, ex;
-                DataCopy(ex, UbPtr<float>(PrepUbMap::kGuardExcessUb));
+                RegTensor<float> bx;
                 Select(bx, x, zero, m32);
                 Abs(bx, bx, all);
                 Adds(bx, bx, -1.0f, all);
                 Max(ex, ex, bx, all);
-                ReduceMax(ex, ex, all);
-                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), ex, all);
             }
+            ReduceMax(ex, ex, all);
+            DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), ex, all);
         }
     }
+    // Signal V_S(0) right after Beta for RawBeta/Flex keys: hides V_S latency behind L2Norm Pass 1!
+    if constexpr (Traits::kGuardNeedsVecCheck && !kEarlyVsAfterGate) {
+        SetFlag<HardEvent::V_S>(0);
+    }
 
-    // 5. Q & K L2 Normalization Pass 1 ONLY (invQ [32], invK [32]) + kGuard RawQk magnitude check
+    // 5. Q & K L2 Normalization Pass 1 ONLY (invQ [32], invK [32])
+    //    Wave 70 contract: RawQk (!doNormQk) inputs are externally L2-normalized (||q||_2=||k||_2=1), so 0 vector scan!
     if (doNormQk) {
         __ubuf__ bfloat16_t* qPtr = UbPtr<bfloat16_t>(qUb);
         __ubuf__ bfloat16_t* kPtr = UbPtr<bfloat16_t>(kUb);
-        __ubuf__ float* invQ = UbPtr<float>(PrepUbMap::kInvQUb);
-        __ubuf__ float* invK = UbPtr<float>(PrepUbMap::kInvKUb);
+        __ubuf__ float* invQ = UbPtr<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank));
+        __ubuf__ float* invK = UbPtr<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank));
         __VEC_SCOPE__ {
             MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
             MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
@@ -1766,60 +1789,32 @@ __aicore__ inline __attribute__((always_inline)) bool RunP0GateNormTreeCumsum(
             }
             DataCopy(invQ, sq, all32);
             DataCopy(invK, sk, all32);
-            if constexpr (Traits::kGuard) {
-                RegTensor<float> sc, ex;
-                DataCopy(ex, UbPtr<float>(PrepUbMap::kGuardExcessUb));
-                Duplicate(sc, queryScale);
-                Abs(sc, sc, all32);
-                Adds(sc, sc, -4.0f, all32);
-                Max(ex, ex, sc, all32);
-                ReduceMax(ex, ex, all32);
-                DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), ex, all32);
-            }
-        }
-    } else if constexpr (Traits::kGuard) {
-        __ubuf__ bfloat16_t* qPtr = UbPtr<bfloat16_t>(qUb);
-        __ubuf__ bfloat16_t* kPtr = UbPtr<bfloat16_t>(kUb);
-        __VEC_SCOPE__ {
-            MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
-            MaskReg all32 = CreateMask<float, MaskPattern::ALL>();
-            RegTensor<float> peak, ex;
-            Duplicate(peak, 0.0f);
-            for (uint16_t r = 0U; r < static_cast<uint16_t>(kChunkRows); ++r) {
-                RegTensor<bfloat16_t> rq, rk;
-                RegTensor<float> qe, qo, ke, ko;
-                DataCopy(rq, qPtr + r * kDim);
-                DataCopy(rk, kPtr + r * kDim);
-                Cast<float, bfloat16_t, kBf2fZero>(qe, rq, all16);
-                Cast<float, bfloat16_t, kBf2fOne>(qo, rq, all16);
-                Cast<float, bfloat16_t, kBf2fZero>(ke, rk, all16);
-                Cast<float, bfloat16_t, kBf2fOne>(ko, rk, all16);
-                Muls(qe, qe, queryScale, all32); Muls(qo, qo, queryScale, all32);
-                Abs(qe, qe, all32); Abs(qo, qo, all32);
-                Abs(ke, ke, all32); Abs(ko, ko, all32);
-                Max(peak, peak, qe, all32); Max(peak, peak, qo, all32);
-                Max(peak, peak, ke, all32); Max(peak, peak, ko, all32);
-            }
-            Adds(peak, peak, -4.0f, all32);
-            DataCopy(ex, UbPtr<float>(PrepUbMap::kGuardExcessUb));
-            Max(ex, ex, peak, all32);
-            ReduceMax(ex, ex, all32);
-            DataCopy(UbPtr<float>(PrepUbMap::kGuardExcessUb), ex, all32);
         }
     }
     (void)diagSaveUb;
     PipeBarrier<PIPE_V>();
 
     if constexpr (Traits::kGuard) {
-        SetFlag<HardEvent::V_S>(0);
-        WaitFlag<HardEvent::V_S>(0);
-        const float excess = UbPtr<float>(PrepUbMap::kGuardExcessUb)[0];
-        const bool needRepair = !(excess <= 0.0f);
-        if (!needRepair) {
-            // Fast path: move prefix sums (gBase) -> kWorkHsTmp so RunP0BuildAndExportChunk runs UNCHANGED!
-            DataCopy(UbT<float>(PrepUbMap::kWorkHsTmp, kChunkRows * kDim),
-                     UbT<float>(gBase, kChunkRows * kDim), kChunkRows * kDim);
-            PipeBarrier<PIPE_V>();
+        const bool scalarScaleBad = !(queryScale >= -4.0f && queryScale <= 4.0f);
+        bool needRepair = scalarScaleBad;
+        if constexpr (Traits::kGuardNeedsVecCheck) {
+            WaitFlag<HardEvent::V_S>(0);
+            const float excess = UbPtr<float>(PrepUbMap::kGuardExcessUb)[0];
+            needRepair = !(excess <= 0.0f) || scalarScaleBad;
+        }
+        if (__builtin_expect(needRepair, 0)) {
+            // Cold path ONLY: re-evaluate per-step g from untouched raw gBase -> kWorkHsTmp for RunP0RepairChunk!
+            if constexpr (Traits::kFlex) {
+                if (gateKind == GateKindV2::BoundedSigmoid) {
+                    RunGateEvalPerStepForRepair<GateKindV2::BoundedSigmoid, GateFp32>(gBase, dtUb, validRows, alpha, lowerBound);
+                } else if (gateKind == GateKindV2::DirectLog) {
+                    RunGateEvalPerStepForRepair<GateKindV2::DirectLog, GateFp32>(gBase, dtUb, validRows, alpha, lowerBound);
+                } else {
+                    RunGateEvalPerStepForRepair<GateKindV2::Softplus, GateFp32>(gBase, dtUb, validRows, alpha, lowerBound);
+                }
+            } else {
+                RunGateEvalPerStepForRepair<Traits::kGate, GateFp32>(gBase, dtUb, validRows, alpha, lowerBound);
+            }
         }
         return needRepair;
     }
@@ -1873,8 +1868,8 @@ __aicore__ inline void RunP0RepairChunk(
     __ubuf__ bfloat16_t* kPtr = UbPtr<bfloat16_t>(kUb);
     __ubuf__ bfloat16_t* qPtr = UbPtr<bfloat16_t>(qUb);
     __ubuf__ bfloat16_t* vPtr = UbPtr<bfloat16_t>(vUb);
-    __ubuf__ float* invQ = UbPtr<float>(PrepUbMap::kInvQUb);
-    __ubuf__ float* invK = UbPtr<float>(PrepUbMap::kInvKUb);
+    __ubuf__ float* invQ = UbPtr<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank));
+    __ubuf__ float* invK = UbPtr<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank));
     __ubuf__ float* bPtr = UbPtr<float>(betaF32Ub);
     const float qScaleRaw = args->queryScale;
 
@@ -2104,35 +2099,6 @@ __aicore__ inline void RunP0RepairChunk(
         dOutGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->zoneHAivDBase + pLin * kHAivDPairBytes));
         DataCopy(dOutGm, UbT<float>(dLocalUb, kDim), kDim);
     }
-    if constexpr (WriteTrainAux) {
-        if (validRows > 0U) {
-            const uint64_t qkRow = static_cast<uint64_t>(qkHead) * args->seqLen + rowBase;
-            const uint64_t hRow  = static_cast<uint64_t>(head) * args->seqLen + rowBase;
-            const DataCopyExtParams f32Copy{1, static_cast<uint32_t>(validRows * sizeof(float)), 0, 0, 0};
-            if (qkLeader && doNormQk) {
-                if (args->trainQHat != 0ULL) {
-                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainQHat) + qkRow * kDim);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(qUb, kChunkRows * kDim), validRows * kDim);
-                }
-                if (args->trainKHat != 0ULL) {
-                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainKHat) + qkRow * kDim);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(kUb, kChunkRows * kDim), validRows * kDim);
-                }
-                if (args->trainQRstd != 0ULL) {
-                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainQRstd) + qkRow);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopyPad(g, UbT<float>(PrepUbMap::kInvQUb, kChunkRows), f32Copy);
-                }
-                if (args->trainKRstd != 0ULL) {
-                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainKRstd) + qkRow);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopyPad(g, UbT<float>(PrepUbMap::kInvKUb, kChunkRows), f32Copy);
-                }
-            }
-            if (doSigBeta && args->trainBetaEff != 0ULL) {
-                GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainBetaEff) + hRow);
-                g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopyPad(g, UbT<float>(betaF32Ub, kChunkRows), f32Copy);
-            }
-        }
-    }
     PipeBarrier<PIPE_V>();
 
     // Pass B (exact same K_beta, V_beta, savedKqUb & lane sign flips!)
@@ -2249,10 +2215,56 @@ __aicore__ inline void RunP0RepairChunk(
             DataCopy(k1Gm, UbT<bfloat16_t>(kResUb, 33U * kDim), packNz);
         }
     }
+    if constexpr (WriteTrainAux) {
+        if (validRows > 0U) {
+            const uint64_t qkRow = static_cast<uint64_t>(qkHead) * args->seqLen + rowBase;
+            const uint64_t hRow  = static_cast<uint64_t>(head) * args->seqLen + rowBase;
+            const bool fullQkAligned = (validRows == kChunkRows) && ((qkRow & 7ULL) == 0ULL);
+            const bool fullHAligned  = (validRows == kChunkRows) && ((hRow & 7ULL) == 0ULL);
+            const DataCopyExtParams f32Copy{1, static_cast<uint32_t>(validRows * sizeof(float)), 0, 0, 0};
+            if (qkLeader && doNormQk) {
+                if (args->trainQHat != 0ULL) {
+                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainQHat) + qkRow * kDim);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(qUb, kChunkRows * kDim), validRows * kDim);
+                }
+                if (args->trainKHat != 0ULL) {
+                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainKHat) + qkRow * kDim);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(kUb, kChunkRows * kDim), validRows * kDim);
+                }
+                if (args->trainQRstd != 0ULL) {
+                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainQRstd) + qkRow);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+                    if (fullQkAligned) {
+                        DataCopy(g, UbT<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank), kChunkRows), kChunkRows);
+                    } else {
+                        DataCopyPad(g, UbT<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank), kChunkRows), f32Copy);
+                    }
+                }
+                if (args->trainKRstd != 0ULL) {
+                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainKRstd) + qkRow);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+                    if (fullQkAligned) {
+                        DataCopy(g, UbT<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank), kChunkRows), kChunkRows);
+                    } else {
+                        DataCopyPad(g, UbT<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank), kChunkRows), f32Copy);
+                    }
+                }
+            }
+            if (doSigBeta && args->trainBetaEff != 0ULL) {
+                GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainBetaEff) + hRow);
+                g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+                if (fullHAligned) {
+                    DataCopy(g, UbT<float>(betaF32Ub, kChunkRows), kChunkRows);
+                } else {
+                    DataCopyPad(g, UbT<float>(betaF32Ub, kChunkRows), f32Copy);
+                }
+            }
+        }
+    }
 }
 
-template <uint32_t KeyId, bool SingleQuantFuse, bool BypassColdZoneL2, bool WriteTrainAux = false>
-__aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
+template <uint32_t KeyId, bool SingleQuantFuse, bool BypassColdZoneL2, bool WriteTrainAux, bool DoNormQk>
+__aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunkImpl(
     const __gm__ PrepTileArgs* args, uint64_t cachePairIdx,
     uint32_t coreId, uint32_t lane, uint32_t head, uint32_t qkHead, uint32_t rowBase, uint32_t validRows, uint32_t pair,
     uint32_t slot, uint32_t b, uint32_t inBank, bool mergePair, bool validChunk,
@@ -2261,7 +2273,7 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
 {
     using Traits = PrepKeyTraits<KeyId>;
     using L1M    = PrepL1Map<SingleQuantFuse>;
-    const bool doNormQk  = ResolveNormQkV2<KeyId>(args->mathMode);
+    constexpr bool doNormQk = DoNormQk;
     const bool doSigBeta = ResolveSigBetaV2<KeyId>(args->mathMode);
     const bool qkLeader  = (head % args->qkGroup) == 0U;
     const uint32_t inBase     = PrepUbMap::kInput + inBank * PrepUbMap::kInputSlotBytes;
@@ -2288,8 +2300,8 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
     __ubuf__ bfloat16_t* kPtr = UbPtr<bfloat16_t>(kUb);
     __ubuf__ bfloat16_t* qPtr = UbPtr<bfloat16_t>(qUb);
     __ubuf__ bfloat16_t* vPtr = UbPtr<bfloat16_t>(vUb);
-    __ubuf__ float* invQ = UbPtr<float>(PrepUbMap::kInvQUb);
-    __ubuf__ float* invK = UbPtr<float>(PrepUbMap::kInvKUb);
+    __ubuf__ float* invQ = UbPtr<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank));
+    __ubuf__ float* invK = UbPtr<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank));
     __ubuf__ float* bPtr = UbPtr<float>(betaF32Ub);
 
     // 256B-aligned temporary buffers in unused tail of gBaseFree (13312..13824 <= 16384 B) for kCaptureDiag!
@@ -2356,20 +2368,19 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
             Cast<float, bfloat16_t, kBf2fOne>(k0o, rk0, all16);
             Cast<float, bfloat16_t, kBf2fZero>(k1e, rk1, all16);
             Cast<float, bfloat16_t, kBf2fOne>(k1o, rk1, all16);
-            if (doNormQk) {
+            if constexpr (DoNormQk) {
                 DataCopy<float, LoadDist::DIST_BRC_B32>(sc0, invK + i);
                 DataCopy<float, LoadDist::DIST_BRC_B32>(sc1, invK + i + 16U);
                 Mul(k0e, k0e, sc0, all32); Mul(k0o, k0o, sc0, all32);
                 Mul(k1e, k1e, sc1, all32); Mul(k1o, k1o, sc1, all32);
                 if constexpr (WriteTrainAux) {
-                    if (qkLeader) {
-                        Cast<bfloat16_t, float, kF2bfZero>(lo, k0e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, k0o, all16);
-                        Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
-                        DataCopy(kPtr + i * kDim, pack, all16);
-                        Cast<bfloat16_t, float, kF2bfZero>(lo, k1e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, k1o, all16);
-                        Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
-                        DataCopy(kPtr + (i + 16U) * kDim, pack, all16);
-                    }
+                    // Unconditional UB store keeps for(i=0..15) 100% branch-free VLOOPV2_V310! (GM export gates on qkLeader.)
+                    Cast<bfloat16_t, float, kF2bfZero>(lo, k0e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, k0o, all16);
+                    Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
+                    DataCopy(kPtr + i * kDim, pack, all16);
+                    Cast<bfloat16_t, float, kF2bfZero>(lo, k1e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, k1o, all16);
+                    Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
+                    DataCopy(kPtr + (i + 16U) * kDim, pack, all16);
                 }
             }
 
@@ -2439,20 +2450,19 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
             Cast<float, bfloat16_t, kBf2fOne>(q0o, rq0, all16);
             Cast<float, bfloat16_t, kBf2fZero>(q1e, rq1, all16);
             Cast<float, bfloat16_t, kBf2fOne>(q1o, rq1, all16);
-            if (doNormQk) {
+            if constexpr (DoNormQk) {
                 DataCopy<float, LoadDist::DIST_BRC_B32>(sc0, invQ + i);
                 DataCopy<float, LoadDist::DIST_BRC_B32>(sc1, invQ + i + 16U);
                 Mul(q0e, q0e, sc0, all32); Mul(q0o, q0o, sc0, all32);
                 Mul(q1e, q1e, sc1, all32); Mul(q1o, q1o, sc1, all32);
                 if constexpr (WriteTrainAux) {
-                    if (qkLeader) {
-                        Cast<bfloat16_t, float, kF2bfZero>(lo, q0e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, q0o, all16);
-                        Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
-                        DataCopy(qPtr + i * kDim, pack, all16);
-                        Cast<bfloat16_t, float, kF2bfZero>(lo, q1e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, q1o, all16);
-                        Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
-                        DataCopy(qPtr + (i + 16U) * kDim, pack, all16);
-                    }
+                    // Unconditional UB store keeps for(i=0..15) 100% branch-free VLOOPV2_V310! (GM export gates on qkLeader.)
+                    Cast<bfloat16_t, float, kF2bfZero>(lo, q0e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, q0o, all16);
+                    Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
+                    DataCopy(qPtr + i * kDim, pack, all16);
+                    Cast<bfloat16_t, float, kF2bfZero>(lo, q1e, all16); Cast<bfloat16_t, float, kF2bfOne>(hi, q1o, all16);
+                    Or(reinterpret_cast<RegTensor<uint16_t>&>(pack), reinterpret_cast<RegTensor<uint16_t>&>(lo), reinterpret_cast<RegTensor<uint16_t>&>(hi), all16);
+                    DataCopy(qPtr + (i + 16U) * kDim, pack, all16);
                     // Immediately scale in-register (16 ns/Pair) -> downstream Q_plus/Qbar/Aqk/PairB10/Sum128/FwdTile 100% identical!
                     Muls(q0e, q0e, qScaleRaw, all32); Muls(q0o, q0o, qScaleRaw, all32);
                     Muls(q1e, q1e, qScaleRaw, all32); Muls(q1o, q1o, qScaleRaw, all32);
@@ -2523,35 +2533,6 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
         GlobalTensor<float> dOutGm;
         dOutGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->zoneHAivDBase + pLin * kHAivDPairBytes));
         DataCopy(dOutGm, UbT<float>(dLocalUb, kDim), kDim);
-    }
-    if constexpr (WriteTrainAux) {
-        if (validRows > 0U) {
-            const uint64_t qkRow = static_cast<uint64_t>(qkHead) * args->seqLen + rowBase;
-            const uint64_t hRow  = static_cast<uint64_t>(head) * args->seqLen + rowBase;
-            const DataCopyExtParams f32Copy{1, static_cast<uint32_t>(validRows * sizeof(float)), 0, 0, 0};
-            if (qkLeader && doNormQk) {
-                if (args->trainQHat != 0ULL) {
-                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainQHat) + qkRow * kDim);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(qUb, kChunkRows * kDim), validRows * kDim);
-                }
-                if (args->trainKHat != 0ULL) {
-                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainKHat) + qkRow * kDim);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(kUb, kChunkRows * kDim), validRows * kDim);
-                }
-                if (args->trainQRstd != 0ULL) {
-                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainQRstd) + qkRow);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopyPad(g, UbT<float>(PrepUbMap::kInvQUb, kChunkRows), f32Copy);
-                }
-                if (args->trainKRstd != 0ULL) {
-                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainKRstd) + qkRow);
-                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopyPad(g, UbT<float>(PrepUbMap::kInvKUb, kChunkRows), f32Copy);
-                }
-            }
-            if (doSigBeta && args->trainBetaEff != 0ULL) {
-                GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainBetaEff) + hRow);
-                g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopyPad(g, UbT<float>(betaF32Ub, kChunkRows), f32Copy);
-            }
-        }
     }
 
     PipeBarrier<PIPE_V>();
@@ -2718,6 +2699,76 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
             DataCopyParams packNz{static_cast<uint16_t>(kDim / 16U), static_cast<uint16_t>(kChunkRows), 1U, 0U};
             DataCopy(k1Gm, UbT<bfloat16_t>(kResUb, 33U * kDim), packNz);
         }
+    }
+    if constexpr (WriteTrainAux) {
+        if (validRows > 0U) {
+            const uint64_t qkRow = static_cast<uint64_t>(qkHead) * args->seqLen + rowBase;
+            const uint64_t hRow  = static_cast<uint64_t>(head) * args->seqLen + rowBase;
+            const bool fullQkAligned = (validRows == kChunkRows) && ((qkRow & 7ULL) == 0ULL);
+            const bool fullHAligned  = (validRows == kChunkRows) && ((hRow & 7ULL) == 0ULL);
+            const DataCopyExtParams f32Copy{1, static_cast<uint32_t>(validRows * sizeof(float)), 0, 0, 0};
+            if (qkLeader && doNormQk) {
+                if (args->trainQHat != 0ULL) {
+                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainQHat) + qkRow * kDim);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(qUb, kChunkRows * kDim), validRows * kDim);
+                }
+                if (args->trainKHat != 0ULL) {
+                    GlobalTensor<bfloat16_t> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainKHat) + qkRow * kDim);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE); DataCopy(g, UbT<bfloat16_t>(kUb, kChunkRows * kDim), validRows * kDim);
+                }
+                if (args->trainQRstd != 0ULL) {
+                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainQRstd) + qkRow);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+                    if (fullQkAligned) {
+                        DataCopy(g, UbT<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank), kChunkRows), kChunkRows);
+                    } else {
+                        DataCopyPad(g, UbT<float>(PrepUbMap::InvQUb<WriteTrainAux>(inBank), kChunkRows), f32Copy);
+                    }
+                }
+                if (args->trainKRstd != 0ULL) {
+                    GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainKRstd) + qkRow);
+                    g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+                    if (fullQkAligned) {
+                        DataCopy(g, UbT<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank), kChunkRows), kChunkRows);
+                    } else {
+                        DataCopyPad(g, UbT<float>(PrepUbMap::InvKUb<WriteTrainAux>(inBank), kChunkRows), f32Copy);
+                    }
+                }
+            }
+            if (doSigBeta && args->trainBetaEff != 0ULL) {
+                GlobalTensor<float> g; g.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->trainBetaEff) + hRow);
+                g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+                if (fullHAligned) {
+                    DataCopy(g, UbT<float>(betaF32Ub, kChunkRows), kChunkRows);
+                } else {
+                    DataCopyPad(g, UbT<float>(betaF32Ub, kChunkRows), f32Copy);
+                }
+            }
+        }
+    }
+}
+
+template <uint32_t KeyId, bool SingleQuantFuse, bool BypassColdZoneL2, bool WriteTrainAux = false>
+__aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
+    const __gm__ PrepTileArgs* args, uint64_t cachePairIdx,
+    uint32_t coreId, uint32_t lane, uint32_t head, uint32_t qkHead, uint32_t rowBase, uint32_t validRows, uint32_t pair,
+    uint32_t slot, uint32_t b, uint32_t inBank, bool mergePair, bool validChunk,
+    uint32_t betaF32Ub, uint32_t diagSaveUb,
+    bool waitSlotFreeMte3, bool signalP0Ready)
+{
+    using Traits = PrepKeyTraits<KeyId>;
+    if constexpr (!Traits::kFlex) {
+        RunP0BuildAndExportChunkImpl<KeyId, SingleQuantFuse, BypassColdZoneL2, WriteTrainAux, Traits::kNormalizeQK>(
+            args, cachePairIdx, coreId, lane, head, qkHead, rowBase, validRows, pair,
+            slot, b, inBank, mergePair, validChunk, betaF32Ub, diagSaveUb, waitSlotFreeMte3, signalP0Ready);
+    } else if (ResolveNormQkV2<KeyId>(args->mathMode)) {
+        RunP0BuildAndExportChunkImpl<KeyId, SingleQuantFuse, BypassColdZoneL2, WriteTrainAux, true>(
+            args, cachePairIdx, coreId, lane, head, qkHead, rowBase, validRows, pair,
+            slot, b, inBank, mergePair, validChunk, betaF32Ub, diagSaveUb, waitSlotFreeMte3, signalP0Ready);
+    } else {
+        RunP0BuildAndExportChunkImpl<KeyId, SingleQuantFuse, BypassColdZoneL2, WriteTrainAux, false>(
+            args, cachePairIdx, coreId, lane, head, qkHead, rowBase, validRows, pair,
+            slot, b, inBank, mergePair, validChunk, betaF32Ub, diagSaveUb, waitSlotFreeMte3, signalP0Ready);
     }
 }
 
@@ -3183,8 +3234,14 @@ __aicore__ inline __attribute__((always_inline)) void RunAsyncPostInvWriteback(
 
         // 1. Causal mask A_qk (+ 1-cycle bit-exact BF16 Xor sign flip on lane 1!)
         const uint32_t aqkUb = PrepUbMap::kAqkRecv + slot * PrepUbMap::kAqkSlotBytes + b * 2U * 1024U;
+        // Dead kP2Work regions (0 overlap with kWorkHsTmp, kP2TNzOut, or b^1; drained by async MTE3_V(2)!):
+        //   trainAqk[b]: kP2BcastL + b * 2048U ([167..171 KiB))
+        //   trainAkk[b]: kP2TDiag  + b * 2048U ([175..179 KiB))
+        const uint32_t aqkStageUb = PrepUbMap::kP2BcastL + b * 2048U;
+        const uint32_t akkStageUb = PrepUbMap::kP2TDiag  + b * 2048U;
         if (!isRepaired) {
         __ubuf__ uint16_t* aqk = UbPtr<uint16_t>(aqkUb);
+        __ubuf__ uint16_t* aqkNd = UbPtr<uint16_t>(aqkStageUb);
         __VEC_SCOPE__ {
             MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
             RegTensor<uint16_t> m0, m1, v0, v1, zero, signMask;
@@ -3193,7 +3250,7 @@ __aicore__ inline __attribute__((always_inline)) void RunAsyncPostInvWriteback(
             DataCopy(m0, causalMask);
             DataCopy(m1, causalMask + 128U);
 
-            // Block (0,0) [0..255]: causal mask (+ sign flip on lane 1)
+            // Block (0,0) [0..255]: causal mask (+ sign flip on lane 1) + fused 256B ND pack!
             DataCopy(v0, aqk + 0U);
             DataCopy(v1, aqk + 128U);
             if (lane == 1U) {
@@ -3204,9 +3261,26 @@ __aicore__ inline __attribute__((always_inline)) void RunAsyncPostInvWriteback(
             And(v1, v1, m1, all16);
             DataCopy(aqk + 0U,   v0, all16);
             DataCopy(aqk + 128U, v1, all16);
+            if constexpr (WriteTrainAux) {
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 0U,   v0,   2U, all16);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 16U,  zero, 2U, all16);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 256U, v1,   2U, all16);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 272U, zero, 2U, all16);
+            }
 
-            // Block (1,0) [256..511]: strictly below diag (sign flip on lane 1 only)
-            if (lane == 1U) {
+            // Block (1,0) [256..511]: strictly below diag (sign flip on lane 1 only) + fused 256B ND pack!
+            if constexpr (WriteTrainAux) {
+                DataCopy(v0, aqk + 256U);
+                DataCopy(v1, aqk + 384U);
+                if (lane == 1U) {
+                    Xor(v0, v0, signMask, all16);
+                    Xor(v1, v1, signMask, all16);
+                    DataCopy(aqk + 256U, v0, all16);
+                    DataCopy(aqk + 384U, v1, all16);
+                }
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 512U, v0, 2U, all16);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 768U, v1, 2U, all16);
+            } else if (lane == 1U) {
                 DataCopy(v0, aqk + 256U);
                 DataCopy(v1, aqk + 384U);
                 Xor(v0, v0, signMask, all16);
@@ -3219,7 +3293,7 @@ __aicore__ inline __attribute__((always_inline)) void RunAsyncPostInvWriteback(
             DataCopy(aqk + 512U, zero, all16);
             DataCopy(aqk + 640U, zero, all16);
 
-            // Block (1,1) [768..1023]: causal mask (+ sign flip on lane 1)
+            // Block (1,1) [768..1023]: causal mask (+ sign flip on lane 1) + fused 256B ND pack!
             DataCopy(v0, aqk + 768U);
             DataCopy(v1, aqk + 896U);
             if (lane == 1U) {
@@ -3230,42 +3304,57 @@ __aicore__ inline __attribute__((always_inline)) void RunAsyncPostInvWriteback(
             And(v1, v1, m1, all16);
             DataCopy(aqk + 768U, v0, all16);
             DataCopy(aqk + 896U, v1, all16);
+            if constexpr (WriteTrainAux) {
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 528U, v0, 2U, all16);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 784U, v1, 2U, all16);
+            }
         }
-        // Optional exact diagonal patch for Key 6 (RawQk) & Key 8 (Softplus)
+        (void)aqkNd;
+        // Optional exact diagonal patch for Key 6/8/14/20 (mirrors into ndAqkU16 when WriteTrainAux!)
         if constexpr (Traits::kCaptureDiag) {
             SetFlag<HardEvent::V_S>(1);
             WaitFlag<HardEvent::V_S>(1);
-            __ubuf__ uint32_t* diagU32 = UbPtr<uint32_t>(diagSaveBaseUb + b * 128U);
-            __ubuf__ uint16_t* aqkU16  = UbPtr<uint16_t>(aqkUb);
+            __ubuf__ uint32_t* diagU32  = UbPtr<uint32_t>(diagSaveBaseUb + b * 128U);
+            __ubuf__ uint16_t* aqkU16   = UbPtr<uint16_t>(aqkUb);
+            __ubuf__ uint16_t* ndAqkU16 = UbPtr<uint16_t>(aqkStageUb);
             for (uint32_t i = 0U; i < 16U; ++i) {
-                uint32_t u0 = diagU32[i];
-                uint32_t u1 = diagU32[16U + i];
-                aqkU16[i * 16U + i]        = static_cast<uint16_t>((u0 + 0x7FFFU + ((u0 >> 16U) & 1U)) >> 16U);
-                aqkU16[768U + i * 16U + i] = static_cast<uint16_t>((u1 + 0x7FFFU + ((u1 >> 16U) & 1U)) >> 16U);
+                const uint32_t u0 = diagU32[i];
+                const uint32_t u1 = diagU32[16U + i];
+                const uint16_t d0 = static_cast<uint16_t>((u0 + 0x7FFFU + ((u0 >> 16U) & 1U)) >> 16U);
+                const uint16_t d1 = static_cast<uint16_t>((u1 + 0x7FFFU + ((u1 >> 16U) & 1U)) >> 16U);
+                aqkU16[i * 16U + i]        = d0;
+                aqkU16[768U + i * 16U + i] = d1;
+                if constexpr (WriteTrainAux) {
+                    if (args->trainAqk != 0ULL) {
+                        ndAqkU16[i * 32U + i]               = d0;
+                        ndAqkU16[(16U + i) * 32U + 16U + i] = d1;
+                    }
+                }
             }
+            (void)ndAqkU16;
             SetFlag<HardEvent::S_MTE3>(1);
             WaitFlag<HardEvent::S_MTE3>(1);
         }
 
         } // end if (!isRepaired)
-        // Optional RECOMPUTE NZ -> ND staging into dead kWorkHsTmp (2 KiB aqk + 2 KiB akk)
+        // Full-width 256B NZ->ND pack for pure-FP32 trainAkk into dead kP2TDiag + b*2048U (0 narrow mask=16 VF!)
         if constexpr (WriteTrainAux) {
-            if (validRows > 0U) {
-                const CopyRepeatParams cp{1, 1, 2, 1};
-                if (!isRepaired && args->trainAqk != 0ULL) {
-                    auto nz16 = UbT<uint16_t>(aqkUb, kChunkRows * kChunkRows);
-                    auto st16 = UbT<uint16_t>(PrepUbMap::kWorkHsTmp, kChunkRows * kChunkRows);
-                    Copy(st16[0],  nz16[0],   16U, static_cast<uint8_t>(validRows), cp);
-                    Copy(st16[16], nz16[512], 16U, static_cast<uint8_t>(validRows), cp);
-                }
-                if (args->trainAkk != 0ULL) {
-                    auto nz16 = UbT<uint16_t>(PrepUbMap::kP2TNzOut + b * 2U * 1024U, kChunkRows * kChunkRows);
-                    auto st16 = UbT<uint16_t>(PrepUbMap::kWorkHsTmp + 2048U, kChunkRows * kChunkRows);
-                    Copy(st16[0],  nz16[0],   16U, static_cast<uint8_t>(validRows), cp);
-                    Copy(st16[16], nz16[512], 16U, static_cast<uint8_t>(validRows), cp);
+            if (validRows > 0U && args->trainAkk != 0ULL) {
+                __ubuf__ uint16_t* akkNz = UbPtr<uint16_t>(PrepUbMap::kP2TNzOut + b * 2U * 1024U);
+                __ubuf__ uint16_t* akkNd = UbPtr<uint16_t>(akkStageUb);
+                __VEC_SCOPE__ {
+                    MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
+                    for (uint16_t g = 0U; g < 4U; ++g) {
+                        RegTensor<uint16_t> c0, c1;
+                        DataCopy(c0, akkNz + g * 128U);
+                        DataCopy(c1, akkNz + 512U + g * 128U);
+                        DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(akkNd + g * 256U + 0U,  c0, 2U, all16);
+                        DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(akkNd + g * 256U + 16U, c1, 2U, all16);
+                    }
                 }
             }
         }
+        (void)akkStageUb;
         // Write A_qk -> Zone C-Fwd GM (+ optional RECOMPUTE trainAqk & trainAkk ND with CACHE_MODE_DISABLE)
         SetFlag<HardEvent::V_MTE3>(3);
         WaitFlag<HardEvent::V_MTE3>(3);
@@ -3282,17 +3371,14 @@ __aicore__ inline __attribute__((always_inline)) void RunAsyncPostInvWriteback(
                     GlobalTensor<bfloat16_t> g;
                     g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainAqk) + hRow * kChunkRows);
                     g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
-                    DataCopy(g, UbT<bfloat16_t>(PrepUbMap::kWorkHsTmp, kChunkRows * kChunkRows), validRows * kChunkRows);
+                    DataCopy(g, UbT<bfloat16_t>(aqkStageUb, kChunkRows * kChunkRows), validRows * kChunkRows);
                 }
                 if (args->trainAkk != 0ULL) {
                     GlobalTensor<bfloat16_t> g;
                     g.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(args->trainAkk) + hRow * kChunkRows);
                     g.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
-                    DataCopy(g, UbT<bfloat16_t>(PrepUbMap::kWorkHsTmp + 2048U, kChunkRows * kChunkRows), validRows * kChunkRows);
+                    DataCopy(g, UbT<bfloat16_t>(akkStageUb, kChunkRows * kChunkRows), validRows * kChunkRows);
                 }
-                // Always drain kWorkHsTmp MTE3 before next chunk or DualRange seg A->B transition overwrites kWorkHsTmp!
-                SetFlag<HardEvent::MTE3_V>(7);
-                WaitFlag<HardEvent::MTE3_V>(7);
             }
         }
 
@@ -3374,16 +3460,11 @@ __aicore__ inline __attribute__((always_inline)) void RunAivP0Batch(
 
         if (b == 0U) {
             WaitFlag<HardEvent::MTE2_V>(0);
-            if constexpr (WriteTrainAux) {
-                if (hasPrevP0) { WaitFlag<HardEvent::MTE3_V>(0); }
-            }
         } else {
             WaitFlag<HardEvent::MTE2_V>(1);
-            if constexpr (WriteTrainAux) {
-                WaitFlag<HardEvent::MTE3_V>(0);
-            }
         }
-        // Overlap Gate+4-Chain-Cumsum+Norm1 of b=0 with Cube WU(k-2) & Post(k-2) GM MTE3!
+        // Overlap Gate+4-Chain-Cumsum+Norm1 with Cube WU(k-2), Post(k-2) & prior P0 GM MTE3!
+        // InvQUb/InvKUb are double-buffered by inBank for WriteTrainAux so b=1 Norm1 never races b=0 MTE3.
         const bool needRepair = RunP0GateNormTreeCumsum<KeyId, GateFp32, BetaFp32, WriteTrainAux>(
             b, validRows, alpha, args->lowerBound, args->queryScale, args->epsilon, args->mathMode,
             PrepUbMap::SavedBetaF32(slot, b), PrepUbMap::SavedDiag(slot, b));
@@ -3391,13 +3472,11 @@ __aicore__ inline __attribute__((always_inline)) void RunAivP0Batch(
             if (waitPrevPost) {
                 WaitFlag<HardEvent::MTE3_V>(2);
             }
-            if constexpr (!WriteTrainAux) {
-                if (hasPrevP0) { WaitFlag<HardEvent::MTE3_V>(0); }
-            }
-        } else {
-            if constexpr (!WriteTrainAux) {
+            if (hasPrevP0) {
                 WaitFlag<HardEvent::MTE3_V>(0);
             }
+        } else {
+            WaitFlag<HardEvent::MTE3_V>(0);
         }
         if constexpr (Traits::kGuard) {
             if (__builtin_expect(needRepair, 0)) {

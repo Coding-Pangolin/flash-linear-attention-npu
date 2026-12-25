@@ -340,7 +340,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                 w, _, p, _ = _resolve(s8, cp8, (0, 16384 * 8), heads=64, layout=0,
                                       save_training=tr, disable_recompute=dr, return_intermediate_states=ris)
                 self.assertTrue(p[2])
-                rows.append(f"{w} 64 16384 {int(tr or ris)} {int(dr or ris)}\n")
+                rows.append(f"{w} 64 16384 {int((tr and dr) or ris)} {int(dr or ris)}\n")
                 expected.append(f"{p[5]} {p[5]}")
             # 2) CP4 auto TND (layout=2) Recompute at T=16384 -> FLAT Stream (non-MR, width=0)
             s4, cp4 = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)

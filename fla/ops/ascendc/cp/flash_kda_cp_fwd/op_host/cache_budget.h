@@ -30,10 +30,11 @@ struct CacheBudget {
 };
 
 // WirePlan validates explicit limits. Only code zero enables automatic sizing.
-constexpr CacheBudget ResolveCacheBudget(uint32_t mb, bool savedMr)
+// kSavedMrMb (768 MiB) caps strictly saved-state MR (TRAIN_SAVED / INFER_H); RECOMPUTE shares 2,560 MiB with INFER.
+constexpr CacheBudget ResolveCacheBudget(uint32_t mb, bool savedStateMr)
 {
     if (!mb) return {uint64_t{kAutoCacheMb} << 20, true};
-    return {uint64_t{savedMr ? std::min(mb, kSavedMrMb) : mb} << 20, false};
+    return {uint64_t{savedStateMr ? std::min(mb, kSavedMrMb) : mb} << 20, false};
 }
 
 // Partial caches are safe only for wave schedules with enough ready slots.
@@ -93,12 +94,11 @@ constexpr bool V2StridesSupported(const uint64_t strides[5][3], uint32_t gateFla
 
 constexpr bool V2KeyAllowed(uint32_t kernelId)
 {
-    // Wave 69 RC: Proven net-winning V2.2-B5 / V2.1 StaticMath<0> keys:
-    //   - Keys 0, 16 (MR/FLAT INFER), Keys 13, 19 (MR/FLAT RECOMPUTE), Key 22 (CP32 TwoWave math==0).
-    // Keys 12/15/18/21 (INFER_H / TRAIN_SAVED) use E||M BlockSummary64 on KcpCache32.
-    // Keys 1..11, 14, 17, 20 retain W66 V1 (silicon ABBA stop-loss: zero regression, zero I-Cache tax).
-    return (kernelId == 0U) || (kernelId == 13U) || (kernelId == 16U) ||
-        (kernelId == 19U) || (kernelId == 22U);
+    // Wave 70: Full-fleet 19-Key Clean-Sheet V2.2-B5 (Keys 0..11, 13, 14, 16, 17, 19, 20, 22[math==0])
+    //   + 4-Key E||M BlockSummary64 (Keys 12, 15, 18, 21) = 23/23 full fleet.
+    return (kernelId <= 11U) || (kernelId == 13U) || (kernelId == 14U) ||
+        (kernelId == 16U) || (kernelId == 17U) || (kernelId == 19U) ||
+        (kernelId == 20U) || (kernelId == 22U);
 }
 
 constexpr bool V2CanUseRank0Ring(bool v2Common, uint32_t preNumRanks, uint32_t postNumRanks,

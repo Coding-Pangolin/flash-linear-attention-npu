@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026 Tianjin University, Ltd. BSD-3-Clause.
-// Clean-Sheet V2.1 Full-Operator Bridge for FlashKdaCpFwd (Ascend 950DT / dav-c310).
+// Clean-Sheet V2.2 Full-Operator Bridge for FlashKdaCpFwd (Ascend 950DT / dav-c310).
 // Enforces Track A DT Silicon Laws + Compact Single-Call-Site I-Cache Discipline:
-//   - Law #1: Whole-head sequential PrepTile V2.1 -> E||M Sum128 (1282) (S = fullPairs, 0 tile drain tax)
+//   - Law #1: Whole-head sequential PrepTile V2.2 -> E||M Sum128 (1282) (S = fullPairs, 0 tile drain tax)
 //   - Law #2: Rank0L2Ring (S = 16) strictly gated on waveHeads >= 2 * workers (0 GiB HBM Cache, 100% L2 Hit)
 #pragma once
 

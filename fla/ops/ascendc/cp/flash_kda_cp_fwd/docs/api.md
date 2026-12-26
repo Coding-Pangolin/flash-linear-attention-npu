@@ -29,7 +29,7 @@ session = create_flash_kda_cp_session(
 | `local_world_size` | inferred | Specify a positive divisor of CP size for contiguous physical node groups. |
 
 Automatic MR keeps full width through 768 MiB, then targets one worker
-wave under a 2560 MiB ceiling. An explicit `max_cache_mb=2560` permits
+wave under a 5120 MiB ceiling. An explicit `max_cache_mb=5120` permits
 full width up to that limit. Saved MR clamps explicit limits to 768 MiB.
 Algorithm and budget settings come exclusively from the session.
 
@@ -227,11 +227,11 @@ recreate the session before resuming.
 In `ptp_scan_em` mode on Ascend 950 (when `pre_num_ranks > 0` and the segment
 shape qualifies), the forward caches prepared chunk operands in operator
 workspace to overlap preparation with cross-rank scan. Auto mode allows up to
-2560 MiB of total workspace including system and worker scratch. Plain and
+5120 MiB of total workspace including system and worker scratch. Plain and
 saved multiroot (MR) cache all heads when they fit in 768 MiB. Above that
 threshold they target one worker wave, reducing the width if needed.
 Flat scan retains its full-cache and eligible streaming schedules within
-2560 MiB. Explicit budgets from either source retain the previous sizing
+5120 MiB. Explicit budgets from either source retain the previous sizing
 rules, including the 768 MiB upper bound for saved MR. Create a new session
 to change the budget.
 `initial_state=None` starts each sequence at zero. Otherwise pass a read-only,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Compiled with empty vendor headers by test_kcp_wave48.NativeDrain.
+// Compiled with empty vendor headers by test_kcp_superpod_topology.NativeDrain.
 #include <cassert>
 #include <cstring>
 using aclrtStream = void*;

@@ -1,13 +1,11 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026 Tianjin University, Ltd. BSD-3-Clause.
-// Clean-Sheet V2.1 PrepTile Micro-Kernel:
-//   - P0: 5-stage deterministic Hillis-Steele tree Cumsum + CACHE_MODE_DISABLE raw streaming
-//   - P2: Batch=2 Pairs double-buffered (same-Head across-Chunk) + 100%-SIMD (64 FP32) batch inverse
-//         (Step 1: 60 full-width MulAdd/Chunk; Step 2: 8x8 DIST_E2B_B32+DIST_BLK 96 full-width MulAdd/Chunk)
-//   - PreMerge64: Double-Negative Case A in-place Cube L0C accumulation (direct GM 3-Zone Fixpipe)
-//                 + V2.1 key-path unload (Qbar_1'/Kbar_0'/A_qk moved after SetFlag(kInvReady))
-//                 + Compile-time Single-Quantization Fuse toggle (KCP_V2_SINGLE_QUANT_FUSE)
-//   - Zero-branch compile-time gate specialization: Key 0 (Bounded+L2), Key 6 (DirectLog+RawQk), Key 8 (Softplus+L2)
-//   - Strictly 6 Hardware Mode-4 Flags (F0..F2 slot 0, F4..F6 slot 1), UB <= 224/248 KiB, L1 <= 368/512 KiB, 0-Spill.
+// Clean-Sheet V2.2 PrepTile Layout, Traits, UB/L1 Byte Maps & Mode-4 Flags:
+//   - Unified 23/23 pure AIV FP32 triangular inversion (all 19 3-Zone/Ring keys + FlexMath)
+//   - P0: 1-Pass Speculative Guard + 5-stage Hillis-Steele Cumsum + CACHE_MODE_DISABLE raw streaming
+//   - P2: Batch=2 double-buffered 100%-SIMD FP32 inverse + 256B DATA_BLOCK_COPY training aux export
+//   - PreMerge64: Double-Negative Case A Cube L0C accumulation + Smart Zone H L2 Bypass
+//   - Mode-4 Flags F0..F9, UB <= 247.5/248 KiB, L1 <= 480/512 KiB (Case A), 0-Spill.
 #pragma once
 
 #include <cstdint>
@@ -306,9 +304,9 @@ struct PrepL1Map {
 };
 
 // ============================================================================
-// Strictly 8 Hardware Mode-4 Flags (Iron Rule #2 + Single-Pipe-Per-Flag Strict):
-//   Slot 0: F0 (kP0Ready), F1 (kScoresReady), F2 (kInvReady), F3 (kSlotFree)
-//   Slot 1: F4 (kP0Ready), F5 (kScoresReady), F6 (kInvReady), F7 (kSlotFree)
+// Strictly 10 Hardware Mode-4 Flags F0..F9 (Iron Rule #2 + Single-Pipe-Per-Flag Strict):
+//   Slot 0: F0 (kP0Ready), F1 (kScoresReady), F2 (kInvReady), F3 (kSlotFree), F8 (kKb1Ready0)
+//   Slot 1: F4 (kP0Ready), F5 (kScoresReady), F6 (kInvReady), F7 (kSlotFree), F9 (kKb1Ready1)
 //   - Cube ALWAYS waits on PIPE_MTE1 (F0/F2/F4/F6), sets on PIPE_FIX (F1/F3/F5/F7).
 //   - AIV  ALWAYS waits on PIPE_V    (F1/F5) and PIPE_MTE3 (F3/F7), sets on PIPE_MTE3 (F0/F2/F4/F6).
 //   - Zero cross-pipe flag ID reuse!

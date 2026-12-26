@@ -10,7 +10,7 @@ CPU FP64 参考和覆盖关系列在 [测试说明](../../../../../../tests/atk/
 
 ## Wave 47 · CPU policy checks
 
-Run `python3 -m unittest discover -s tests -p 'test_kcp_wave*.py'` from
+Run `python3 -m unittest discover -s tests -p 'test_kcp_*.py'` from
 the repository root with PyTorch and a C++17 compiler. Wave 47 counts
 context collectives, rejects mismatched global cuts in strict mode and
 checks discarded policy variables against explicit session options.
@@ -30,7 +30,7 @@ cases passed the FP64 recurrence on every rank. At 32K/H64 the median
 maximum-rank NPU event took 5.607 ms in auto mode and 11.162 ms with
 an explicit 768 MiB limit (16 heads), after four warmups and 15 samples.
 These timings measure the forward call. CPU coverage in
-`tests/test_kcp_wave45.py` compares the session wire plan against C++
+`tests/test_kcp_policy_and_tiling.py` compares the session wire plan against C++
 budget and scan helpers through 128K local tokens.
 
 ## Wave 44 · Serving contracts

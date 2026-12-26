@@ -10,11 +10,11 @@ checks and forwards the full value. ACLNN and tiling validate it through
 `WirePlan`. Only decoded protocol fields reach device tiling. In automatic mode,
 plain and saved MR use the actual head count if the full workspace fits
 in 768 MiB. Otherwise the agreed width is limited to one worker wave
-and the capacity left under 2560 MiB after system, repair and tail scratch.
+and the capacity left under 5120 MiB after system, repair and tail scratch.
 The existing stripe and 16-phase checks still apply. Flat uses the hard
 limit with its own streaming eligibility. Explicit budgets keep the previous
 full-width preference and saved MR ceiling of 768 MiB. Session agreement
-distinguishes automatic sizing (code 0) from explicit 2560 MiB (code 2559).
+distinguishes automatic sizing (code 0) from explicit 5120 MiB (code 5119).
 
 The session gathers schedule options and capabilities at creation. CANN
 maps visible device indices to physical IDs before the SuperPoD probe.

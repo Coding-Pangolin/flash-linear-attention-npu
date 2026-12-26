@@ -10,8 +10,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_kcp_contract import ROOT, ascendc, metadata, shmem
-import test_kcp_wave43 as wave43
-from test_kcp_wave45 import native_budgets
+import _kcp_test_helpers as kcp_helpers
+from _kcp_test_helpers import native_budgets
 
 CSRC = ROOT / "torch_custom/fla_npu/csrc"
 OP = ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd"
@@ -213,7 +213,7 @@ class Wave62DynamicCores(unittest.TestCase):
             self.assertEqual(est["workspace_bytes_est"], expected)
 
     def test_platform_limits_aic_cores_mismatch_rejected_collectively(self):
-        boot = wave43.Bootstrap()
+        boot = kcp_helpers.Bootstrap()
         self.addCleanup(boot.doCleanups)
         boot.setUp()
         boot.peer = lambda sig: dict(sig, platform_limits=(True, 24, 16 << 20, 0, True, False))
@@ -232,7 +232,7 @@ class Wave62DynamicCores(unittest.TestCase):
                 shmem.estimate_flash_kda_cp_memory_bytes(
                     world_size=4, num_heads=64, max_tokens_per_rank=128, exchange_mode=legacy,
                 )
-        boot = wave43.Bootstrap()
+        boot = kcp_helpers.Bootstrap()
         self.addCleanup(boot.doCleanups)
         boot.setUp()
         for legacy in ("all_gather_em", "ptp_direct_em", "all_gather_pruned_em"):

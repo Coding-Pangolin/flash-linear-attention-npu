@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Wave 66 Training Opt (T1.1 CanMergeRecompute + L2 bypass, T1.2 BlockSummary64, T2 kGuard+Softplus) CPU tests."""
-
+"""KCP V1 training and non-standard gate optimizations (CanMergeRecompute, BlockSummary64, Softplus/kGuard)."""
 import math
 import re
 import struct
 import unittest
+from pathlib import Path
 
 import torch
 
-from pathlib import Path
 from test_kcp_contract import ROOT, ref, shmem
+
+
+# ==========================================================================
+# Migrated from test_kcp_wave66.py
+# ==========================================================================
 
 OP = ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd"
 ARCH35 = OP / "op_kernel/arch35"

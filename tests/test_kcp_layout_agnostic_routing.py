@@ -10,7 +10,7 @@ from unittest.mock import patch
 import torch
 
 from test_kcp_contract import ROOT, ascendc, metadata, shmem
-import test_kcp_wave43 as wave43
+import _kcp_test_helpers as kcp_helpers
 
 
 LAYOUTS = (0, 1, 2, 3)  # BNSD, BSND, TND, NTD
@@ -308,7 +308,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
             self.assertEqual(len(batch._protocol_cache), 3)
 
     def test_preflight_switches_and_mr_auto_disagreement_rejected(self):
-        boot = wave43.Bootstrap()
+        boot = kcp_helpers.Bootstrap()
         self.addCleanup(boot.doCleanups)
         boot.setUp()
 

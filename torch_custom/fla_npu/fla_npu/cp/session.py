@@ -357,6 +357,7 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
     mr = mode == 6 and mr and hierarchical and _mr_slots(world, heads, k) >= 0
     hier = hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
     repair = guarded or saved or (hier and not ((world // k) & (world // k - 1)))
+    # Parity with KcpShmem::IsSavedStateMrPolicy + ResolveCacheBudget (op_kernel/v2_routing_policy.h).
     if mr and saved and limit is not None:
         limit = min(limit, _SAVED_MR_MB)
     ceiling = (limit or _AUTO_CACHE_MB) << 20

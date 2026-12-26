@@ -370,8 +370,7 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
 #else
     constexpr bool fast = false;
 #endif
-    const bool savedStateMrCap = savedMrPolicy &&
-        (save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H);
+    const bool savedStateMrCap = savedMrPolicy && IsSavedStateMrPolicy(save);
     const auto budget = ResolveCacheBudget(wire.cacheMb(), savedStateMrCap);
     const uint64_t maxTotalWorkspaceBytes = budget.limit;
     const uint64_t a5MixWorkspaceReserve = normalized.reserve;
@@ -649,19 +648,14 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         ? uint64_t{workers} * kRepairWorkerBytes : 0ULL;
     const uint64_t fallbackScratch = (!usePrepareCache && !td->relativeScores)
         ? uint64_t{workers} * kPrefixWorker : 0ULL;
-    // Wave 70: Full-fleet 19-Key Clean-Sheet V2.2-B5:
-    //   - MR/FLAT INFER (Keys 0..11, 16, 17), MR/FLAT RECOMPUTE (Keys 13, 14, 19, 20),
-    //   - CP32 TwoWave MR INFER (Key 22, math == 0).
-    // Packed segments > 1, relativeScores, Key 22 (math != 0), and Hier stay safely on W66 V1.
-    const bool v2SaveOk = (save == SavePolicy::INFER) || (save == SavePolicy::RECOMPUTE);
-    const bool v2FamilyOk =
-        (family == ScheduleFamily::MR || family == ScheduleFamily::FLAT) ||
-        (family == ScheduleFamily::COMM_FALLBACK && legacyTwo && save == SavePolicy::INFER && math == 0U);
-    const bool v2Common = v2SaveOk && v2FamilyOk && (segments == 1) && !td->relativeScores && (td->tokens >= 1U) &&
+    // 23/23 unified V2.2 routing via single-source-of-truth op_kernel/v2_routing_policy.h:
+    //   - 19 Cache3Zone/Rank0Ring keys (MR/FLAT INFER & RECOMPUTE, CP32 TwoWave Key 22 math==0);
+    //   - 4 E||M BlockSummary64 keys (12, 15, 18, 21); Packed seg>1, relativeScores & Hier stay on V1.
+    const bool v2Common = V2HostEligibleFor3Zone(family, save, math, legacyTwo) &&
+        (segments == 1) && !td->relativeScores && (td->tokens >= 1U) &&
         (!td->useInputStrides || V2StridesSupported(td->inputStrides, td->gateFlags));
     const uint32_t mrRollingWidthActive = (multiRootFlags >> 20U) & 0xFFU;
-    // Empirical silicon A/B proved single-node 4K 2-Wave regresses H=64 +8.76% (breaks DualHead DualStream on r0).
-    // Keep kFlagMrIntraNode2Wave disabled so 4K retains full 1-Wave DualHead DualStream (S=8 Ring).
+    // Single-node 4K 2-Wave (reserved wavePlan bit 20) stays disabled so 4K retains full DualHead DualStream.
     const uint32_t r0WaveHeads = legacyTwo ? (uHeads / 2U)
         : ((mr && mrRollingWidthActive != 0U) ? mrRollingWidthActive : uHeads);
     const bool v2TryR0Ring = V2CanUseRank0Ring(v2Common, td->preNumRanks, td->postNumRanks,
@@ -686,7 +680,7 @@ ge::graphStatus ResolveExecutionPlan(gert::TilingContext* context, const Normali
         const uint64_t r0Ws = a5MixWorkspaceReserve + recurrence + repair + r0Bytes;
         if (r0Ws <= maxTotalWorkspaceBytes) {
             td->wavePlan |= kFlagV2Rank0Ring;
-            if (segments == 1U && !hasTailSplit && !stream && ((uHeads % r0WaveHeads) == 0U)) {
+            if (V2CanReclaimRank0PrepCache(segments, hasTailSplit, stream, uHeads, r0WaveHeads)) {
                 activeCacheAndScratch = r0Bytes;
                 td->prepareCacheHeads = 0U;
                 td->prepareCacheChunks = 0U;

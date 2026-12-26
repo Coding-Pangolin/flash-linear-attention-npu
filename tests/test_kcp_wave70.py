@@ -109,10 +109,12 @@ class TestKcpWave70(unittest.TestCase):
         self.assertNotIn("CubeSchurT10", prep_src)
         self.assertNotIn("KCP_V2_CUBE_SCHUR_T10", prep_src)
         self.assertNotIn("SchurMm1", prep_src)
-        # Ensure gather_forward routes all MR/FLAT !AllowFullCache keys to V2
-        self.assertIn("((Schedule::multiRoot || Schedule::flat) && !AllowFullCache)", gf_src)
-        self.assertIn("(Policy::isStatic ? Policy::kMathId : KcpV2::kPrepKeyFlex)", gf_src)
-        self.assertIn("(family == ScheduleFamily::MR || family == ScheduleFamily::FLAT)", tiling_src)
+        # Ensure single-source v2_routing_policy.h drives both Host and Device 23/23 routing
+        vp_src = (op_root / "op_kernel" / "v2_routing_policy.h").read_text()
+        self.assertIn("((Schedule::multiRoot || Schedule::flat) && !Save::writeChunkState)", vp_src)
+        self.assertIn("V2CompileTimeStaticInfer<Save, Schedule>()", gf_src)
+        self.assertIn("V2PrepKeyForTraits<Policy, Schedule>(KcpV2::kPrepKeyFlex)", gf_src)
+        self.assertIn("V2HostEligibleFor3Zone(family, save, math, legacyTwo)", tiling_src)
         # Protocol / ABI freeze
         self.assertEqual(shmem.PROTOCOL_WORDS, 27)
 

@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include "../op_kernel/v2_routing_policy.h"
 
 namespace KcpShmem {
 constexpr uint64_t kTailScratchPerWorkerBytes = 448ULL << 10;
@@ -54,11 +55,6 @@ constexpr uint32_t kV2Rank0RingPairs = 16U;
 constexpr uint64_t kV2Rank0RingTailScratchBytes = 728ULL << 10;
 constexpr uint64_t kV2Rank0RingLightScratchBytes = 136ULL << 10;
 
-constexpr uint32_t V2CacheHeadStridePairs(uint32_t totalPairs)
-{
-    return (totalPairs >= 16U && (totalPairs & 7U) == 0U) ? (totalPairs + 17U) : totalPairs;
-}
-
 constexpr uint64_t V2PrepareCacheBytes(uint32_t cacheHeads, uint32_t maxChunksPerHead)
 {
     const uint32_t totalPairs = (maxChunksPerHead + 1U) / 2U;
@@ -92,31 +88,6 @@ constexpr bool V2StridesSupported(const uint64_t strides[5][3], uint32_t gateFla
     return true;
 }
 
-constexpr bool V2KeyAllowed(uint32_t kernelId)
-{
-    // Wave 70: Full-fleet 19-Key Clean-Sheet V2.2-B5 (Keys 0..11, 13, 14, 16, 17, 19, 20, 22[math==0])
-    //   + 4-Key E||M BlockSummary64 (Keys 12, 15, 18, 21) = 23/23 full fleet.
-    return (kernelId <= 11U) || (kernelId == 13U) || (kernelId == 14U) ||
-        (kernelId == 16U) || (kernelId == 17U) || (kernelId == 19U) ||
-        (kernelId == 20U) || (kernelId == 22U);
-}
-
-constexpr bool V2CanUseRank0Ring(bool v2Common, uint32_t preNumRanks, uint32_t postNumRanks,
-    bool stream, bool usePrepareCache, bool mr, uint32_t r0WaveHeads, uint32_t workers)
-{
-    return v2Common && (preNumRanks == 0U) && (postNumRanks > 0U) &&
-        !stream && (!usePrepareCache || mr) && (workers != 0U) &&
-        (r0WaveHeads * 2U > workers) && ((r0WaveHeads % workers) == 0U);
-}
-
-constexpr bool V2CanUseCache3Zone(bool v2Common, bool usePrepareCache, bool v2TryR0Ring,
-    uint32_t preNumRanks, uint32_t postNumRanks, bool stream,
-    uint32_t heads, uint32_t workers, uint32_t tokens, bool allowRank0 = true)
-{
-    (void)tokens;
-    return v2Common && usePrepareCache && !v2TryR0Ring &&
-        (preNumRanks > 0U || allowRank0) &&
-        !(stream && postNumRanks > 0U) &&
-        (heads * 2U > workers);
-}
+// V2KeyAllowed / V2CanUseRank0Ring / V2CanUseCache3Zone / V2CacheHeadStridePairs are defined
+// in op_kernel/v2_routing_policy.h (shared Host + Device single source of truth).
 } // namespace KcpShmem

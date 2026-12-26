@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include "../v2_routing_policy.h"
 #if defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
 #include "kernel_operator.h"
 #endif
@@ -23,9 +24,9 @@ constexpr uint32_t kRank0RingMaxPairs     = 16U;
 #if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
 __aicore__
 #endif
-inline uint32_t CacheHeadStridePairsV2(uint32_t totalPairs)
+constexpr uint32_t CacheHeadStridePairsV2(uint32_t totalPairs)
 {
-    return (totalPairs >= 16U && (totalPairs & 7U) == 0U) ? (totalPairs + 17U) : totalPairs;
+    return KcpShmem::V2CacheHeadStridePairs(totalPairs);
 }
 
 // ============================================================================

@@ -42,9 +42,9 @@ int main() {
     const uint32_t workers = 36U, heads = 64U, tokens = 4096U;
     // 64 % 36 != 0 -> Rank 0 routes to V2 Cache3Zone; 36/72 % 36 == 0 -> Rank 0 routes to V2 Rank0Ring!
     assert(!V2CanUseRank0Ring(true, 0U, 15U, false, true, true, heads, workers));
-    assert(V2CanUseCache3Zone(true, true, false, 0U, 15U, false, heads, workers, tokens));
-    assert(V2CanUseCache3Zone(true, true, false, 1U, 14U, false, heads, workers, tokens));
-    assert(V2CanUseCache3Zone(true, true, false, 15U, 0U, false, heads, workers, tokens));
+    assert(V2CanUseCache3Zone(true, true, false, 0U, 15U, false, heads, workers, tokens, true));
+    assert(V2CanUseCache3Zone(true, true, false, 1U, 14U, false, heads, workers, tokens, true));
+    assert(V2CanUseCache3Zone(true, true, false, 15U, 0U, false, heads, workers, tokens, true));
     assert(V2CanUseRank0Ring(true, 0U, 15U, false, true, true, 36U, workers));
     assert(V2CanUseRank0Ring(true, 0U, 15U, false, true, true, 72U, workers));
     assert(!V2CanUseRank0Ring(true, 0U, 15U, false, true, true, 80U, workers));
@@ -52,8 +52,8 @@ int main() {
     // CP32 TwoWave Key 22: hWave = heads/2 = 32 (32 % 32 == 0 on 32-core SOC -> Rank0Ring; 32 % 36 != 0 on 36-core -> Cache3Zone)
     assert(!V2CanUseRank0Ring(true, 0U, 31U, false, true, true, heads / 2U, workers));
     assert(V2CanUseRank0Ring(true, 0U, 31U, false, true, true, heads / 2U, 32U));
-    assert(V2CanUseCache3Zone(true, true, false, 1U, 30U, false, heads, workers, tokens));
-    assert(V2CanUseCache3Zone(true, true, false, 31U, 0U, false, heads, workers, tokens));
+    assert(V2CanUseCache3Zone(true, true, false, 1U, 30U, false, heads, workers, tokens, true));
+    assert(V2CanUseCache3Zone(true, true, false, 31U, 0U, false, heads, workers, tokens, true));
     assert(V2CanUseRank0Ring(true, 0U, 31U, false, true, true, 144U / 2U, workers));
 
     // Repair workspace budget inclusion check (math!=0 or Key 22)
@@ -63,7 +63,7 @@ int main() {
     assert(reserve + repair + V2Rank0RingWorkspaceBytes(80U, workers) <= (uint64_t{kAutoCacheMb} << 20));
 
     // Packed segments > 1 stays safely on W66 V1
-    assert(!V2CanUseCache3Zone(false, true, false, 1U, 2U, false, 64U, 36U, 4096U));
+    assert(!V2CanUseCache3Zone(false, true, false, 1U, 2U, false, 64U, 36U, 4096U, true));
     assert(!V2CanUseRank0Ring(false, 0U, 3U, false, true, true, 80U, 36U));
 
     // P0-1 Regression: Key 16 FLAT Fast H=48 r0 (preNumRanks==0, mr==false) MUST NOT set kFlagV2Cache3Zone;
@@ -106,7 +106,9 @@ class TestKcpWave69Track3(unittest.TestCase):
     def test_cp16_and_cp32_routing_and_abi_freeze(self):
         op_root = ROOT / "fla" / "ops" / "ascendc" / "cp" / "flash_kda_cp_fwd"
         tiling_src = (op_root / "op_host" / "op_tiling" / "flash_kda_cp_fwd_tiling.cpp").read_text()
-        self.assertIn("family == ScheduleFamily::COMM_FALLBACK && legacyTwo && save == SavePolicy::INFER && math == 0U", tiling_src)
+        vp_src = (op_root / "op_kernel" / "v2_routing_policy.h").read_text()
+        self.assertIn("V2HostEligibleFor3Zone(family, save, math, legacyTwo)", tiling_src)
+        self.assertIn("return legacyTwo && (save == SavePolicy::INFER) && (math == 0U);", vp_src)
         self.assertIn("a5MixWorkspaceReserve + recurrence + repair + v2Bytes", tiling_src)
         self.assertIn("a5MixWorkspaceReserve + recurrence + repair + r0Bytes", tiling_src)
         self.assertIn("legacyTwo ? (uHeads / 2U)", tiling_src)
@@ -124,7 +126,7 @@ class TestKcpWave69Track3(unittest.TestCase):
         self.assertIn("StoreStateNd(h0Save, FwdVColUbMap::kVcDhUbL, FwdVColUbMap::kVcWhUbL, lane, vFirst);", fwd_src)
         self.assertIn("StoreStateNd(h0Save, FwdVColUbMap::kVcHUbL, FwdVColUbMap::kVcWhUbL, lane, vFirst);", fwd_src)
         gf_src = (op_root / "op_kernel" / "arch35" / "gather_forward.h").read_text()
-        self.assertIn("Schedule::multiRoot || (p_.firstSource < p_.rank)", gf_src)
+        self.assertIn("V2DeviceAllowCache3Zone(p_.wavePlan, p_.segments, p_.prepareCacheChunks, Schedule::multiRoot, p_.firstSource < p_.rank)", gf_src)
         self.assertIn("td->preNumRanks, td->postNumRanks, stream, uHeads, workers, td->tokens, mr", tiling_src)
         self.assertIn("L1M::Kb1Raw(slot, b)", prep_src)
         self.assertEqual(shmem.PROTOCOL_WORDS, 27)

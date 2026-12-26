@@ -143,11 +143,11 @@ int main() {
         for (uint32_t post : {0U, 1U, 4U, 7U}) {
             const bool r0 = V2CanUseRank0Ring(true, pre, post, /*stream=*/true, /*usePrep=*/true, /*mr=*/false, 64U, 32U);
             assert(!r0);
-            const bool c3z = V2CanUseCache3Zone(true, /*usePrep=*/true, r0, pre, post, /*stream=*/true, 64U, 32U, 4096U);
-            if (post > 0U) {
-                assert(!c3z); // Stream Mid (and Stream Rank 0) MUST stay V1 Direct-UB MTE relay
+            const bool c3z = V2CanUseCache3Zone(true, /*usePrep=*/true, r0, pre, post, /*stream=*/true, 64U, 32U, 4096U, /*allowRank0=*/false);
+            if (post > 0U || pre == 0U) {
+                assert(!c3z); // Stream Mid and FLAT Rank 0 MUST NOT use V2 Cache3Zone (P0-1)
             } else {
-                assert(c3z);  // Stream Last (and single-rank) allowed to use V2 3-Zone cache
+                assert(c3z);  // Stream Last (pre > 0, post == 0) allowed to use V2 3-Zone cache
             }
         }
     }
@@ -160,7 +160,7 @@ int main() {
                 for (bool usePrep : {false, true}) {
                     for (uint32_t post : {0U, 1U, 7U}) {
                         const bool r0 = V2CanUseRank0Ring(true, /*pre=*/0U, post, stream, usePrep, mr, h, 32U);
-                        const bool c3z = V2CanUseCache3Zone(true, usePrep, r0, /*pre=*/0U, post, stream, h, 32U, 4096U);
+                        const bool c3z = V2CanUseCache3Zone(true, usePrep, r0, /*pre=*/0U, post, stream, h, 32U, 4096U, mr);
                         assert(!(r0 && c3z));
                         if (h * 2U <= 32U || stream || post == 0U || (h % 32U) != 0U) {
                             assert(!r0);
@@ -177,14 +177,14 @@ int main() {
     // 10. Phase B2 full V2 unlock: H=32/48/64 (heads * 2 > workers) ALL ON across 4K..32K; H<=workers/2 OFF
     {
         for (uint32_t t : {4096U, 8192U, 16384U, 32768U}) {
-            assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 32U, 32U, t));
-            assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 48U, 32U, t));
-            assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 64U, 32U, t));
-            assert(!V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 16U, 32U, t));
+            assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 32U, 32U, t, true));
+            assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 48U, 32U, t, true));
+            assert(V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 64U, 32U, t, true));
+            assert(!V2CanUseCache3Zone(true, true, false, 1U, 2U, false, 16U, 32U, t, true));
         }
         assert(V2CanUseRank0Ring(true, 0U, 3U, false, false, true, 32U, 32U));
         assert(!V2CanUseRank0Ring(true, 0U, 3U, false, false, true, 48U, 32U));
-        assert(V2CanUseCache3Zone(true, true, false, 0U, 3U, false, 48U, 32U, 4096U));
+        assert(V2CanUseCache3Zone(true, true, false, 0U, 3U, false, 48U, 32U, 4096U, true));
         assert(V2CanUseRank0Ring(true, 0U, 3U, false, false, true, 64U, 32U));
         assert(!V2CanUseRank0Ring(true, 0U, 3U, false, false, true, 16U, 32U));
     }
@@ -228,10 +228,10 @@ class Wave68PhaseB1Tests(unittest.TestCase):
         tiling = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/op_tiling/flash_kda_cp_fwd_tiling.cpp").read_text(encoding="utf-8")
         gf = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/gather_forward.h").read_text(encoding="utf-8")
         bridge = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35_v2/v2_compute_bridge.h").read_text(encoding="utf-8")
-        cb = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/cache_budget.h").read_text(encoding="utf-8")
-        self.assertIn("r0WaveHeads * 2U > workers", cb)
+        vp = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/v2_routing_policy.h").read_text(encoding="utf-8")
+        self.assertIn("waveHeads * 2U > workers", vp)
         self.assertIn("V2CanUseRank0Ring(", tiling)
-        self.assertIn("waveHeads * 2U > p_.workers", gf)
+        self.assertIn("V2DeviceAllowRank0Ring(", gf)
         self.assertIn("sum128_em_v2.h", bridge)
         self.assertIn("RunSum128RangeV2", bridge)
         self.assertIn("kV2WriteTrainAux = AllowTraining && !AllowFullCache", gf)
@@ -240,20 +240,20 @@ class Wave68PhaseB1Tests(unittest.TestCase):
 
     def test_p0_stream_mid_blocks_v2_cache3zone(self):
         tiling = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/op_tiling/flash_kda_cp_fwd_tiling.cpp").read_text(encoding="utf-8")
-        cb = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/cache_budget.h").read_text(encoding="utf-8")
-        self.assertIn("!(stream && postNumRanks > 0U)", cb)
+        vp = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/v2_routing_policy.h").read_text(encoding="utf-8")
+        self.assertIn("!(stream && postNumRanks > 0U)", vp)
         self.assertIn("V2CanUseCache3Zone(", tiling)
 
     def test_p0_rank0_tailsplit_uses_v2_cache3zone_safely(self):
         gf = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/gather_forward.h").read_text(encoding="utf-8")
-        cb = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/cache_budget.h").read_text(encoding="utf-8")
-        self.assertIn("((r0WaveHeads % workers) == 0U)", cb)
-        self.assertIn("if (compactOutgoing && useZeroCache && UseV2Cache3Zone())", gf)
+        vp = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/v2_routing_policy.h").read_text(encoding="utf-8")
+        self.assertIn("((waveHeads % workers) == 0U)", vp)
+        self.assertIn("if (compactOutgoing && useZeroCache && TryV2ForwardZeroTailCache3Zone(sendSlot)) return;", gf)
 
     def test_p1_kguard_keys_1_to_11_fallback_to_v1(self):
         tiling = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/op_tiling/flash_kda_cp_fwd_tiling.cpp").read_text(encoding="utf-8")
         gf = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/gather_forward.h").read_text(encoding="utf-8")
-        self.assertIn("v2SaveOk && v2FamilyOk && (segments == 1)", tiling)
+        self.assertIn("V2HostEligibleFor3Zone(family, save, math, legacyTwo)", tiling)
         self.assertIn("kV2PrepKey", gf)
 
 
@@ -269,7 +269,7 @@ class Wave68PhaseB1Tests(unittest.TestCase):
         self.assertEqual(bridge.count("static_assert(Cube,"), 4)
         self.assertEqual(bridge.count("static_assert(!Cube,"), 4)
         calls = re.findall(r"KcpV2::V2(?:Prep|Sum|Fwd|Rank0Ring)Stage[^(]*\(", gf)
-        self.assertEqual(len(calls), 20)
+        self.assertEqual(len(calls), 10)
         for c in calls:
             self.assertIn("<kIsCube", c, f"Call site missing <kIsCube: {c}")
 
@@ -282,7 +282,8 @@ class Wave68PhaseB1Tests(unittest.TestCase):
         self.assertNotIn("tablesInit = false", r0_body)
         self.assertIn("RunFwdTileVColSplitStep<false>", r0_body)
         self.assertIn("RunFwdTileVColSplitStep<true>", bridge)
-        self.assertIn("(heads * 2U > workers)", cb)
+        vp = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/v2_routing_policy.h").read_text(encoding="utf-8")
+        self.assertIn("(heads * 2U > workers)", vp)
         self.assertIn("kFullMrMb = 5120", cb)
         # 4K 2-Wave Early-Emit permanently removed after empirical silicon A/B (+8.76% regression on H=64 4K) -> CP16/CP32 safe
         tiling_h = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/flash_kda_cp_fwd_tiling.h").read_text(encoding="utf-8")

@@ -46,9 +46,10 @@ class TestWave71TrainRecompute(unittest.TestCase):
 
     def test_r0_ring_hbm_reclaim_and_budget_decouple(self):
         tiling = TILING_CPP.read_text()
-        self.assertIn("const bool savedStateMrCap = savedMrPolicy &&", tiling)
-        self.assertIn("save == SavePolicy::TRAIN_SAVED || save == SavePolicy::INFER_H", tiling)
-        self.assertIn("if (segments == 1U && !hasTailSplit && !stream && ((uHeads % r0WaveHeads) == 0U))", tiling)
+        vp = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/v2_routing_policy.h").read_text()
+        self.assertIn("const bool savedStateMrCap = savedMrPolicy && IsSavedStateMrPolicy(save);", tiling)
+        self.assertIn("(save == SavePolicy::TRAIN_SAVED) || (save == SavePolicy::INFER_H)", vp)
+        self.assertIn("if (V2CanReclaimRank0PrepCache(segments, hasTailSplit, stream, uHeads, r0WaveHeads))", tiling)
         self.assertIn("activeCacheAndScratch = r0Bytes;", tiling)
         self.assertIn("td->prepareCacheHeads = 0U;", tiling)
         self.assertIn("td->prepareCacheChunks = 0U;", tiling)

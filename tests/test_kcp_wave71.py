@@ -13,7 +13,8 @@ SESSION_PY = ROOT / "torch_custom/fla_npu/fla_npu/cp/session.py"
 
 class TestWave71TrainRecompute(unittest.TestCase):
     def test_prep_tile_v2_invariants(self):
-        src = PREP_H.read_text()
+        v2_dir = PREP_H.parent
+        src = "".join((v2_dir / n).read_text() for n in ("prep_v2_layout.h", "prep_v2_cube.h", "prep_v2_vec_p0.h", "prep_v2_vec_p2.h", "prep_tile_v2.h"))
         # #1: Double-buffered InvQUb/InvKUb at [247..247.5 KiB) with static_assert <= 248 KiB
         self.assertIn("kInvQUb1         = kSavedDPeer + 1U * kKiB;", src)
         self.assertIn("kInvKUb1         = kInvQUb1 + 256U;", src)

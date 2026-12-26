@@ -116,7 +116,7 @@ class TestKcpWave69Track3(unittest.TestCase):
         self.assertIn("V2Sum64EmStage", sum64_src)
         self.assertIn("248U * 1024U", sum64_src)
         self.assertIn("512U * 1024U", sum64_src)
-        prep_src = (op_root / "op_kernel" / "arch35_v2" / "prep_tile_v2.h").read_text()
+        prep_src = "".join((op_root / "op_kernel" / "arch35_v2" / n).read_text() for n in ("prep_v2_layout.h", "prep_v2_cube.h", "prep_v2_vec_p0.h", "prep_v2_vec_p2.h", "prep_tile_v2.h"))
         fwd_src = (op_root / "op_kernel" / "arch35_v2" / "fwd_tile_v2.h").read_text()
         self.assertNotIn("CubeSchurT10", prep_src)
         self.assertNotIn("SchurMm1", prep_src)

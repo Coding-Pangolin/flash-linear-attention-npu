@@ -94,7 +94,7 @@ class TestKcpWave70(unittest.TestCase):
 
     def test_w70_speculative_1pass_guard_and_abi_freeze(self):
         op_root = ROOT / "fla" / "ops" / "ascendc" / "cp" / "flash_kda_cp_fwd"
-        prep_src = (op_root / "op_kernel" / "arch35_v2" / "prep_tile_v2.h").read_text()
+        prep_src = "".join((op_root / "op_kernel" / "arch35_v2" / n).read_text() for n in ("prep_v2_layout.h", "prep_v2_cube.h", "prep_v2_vec_p0.h", "prep_v2_vec_p2.h", "prep_tile_v2.h"))
         gf_src = (op_root / "op_kernel" / "arch35" / "gather_forward.h").read_text()
         tiling_src = (op_root / "op_host" / "op_tiling" / "flash_kda_cp_fwd_tiling.cpp").read_text()
 

@@ -74,11 +74,12 @@ int main() {
     assert(V2CanUseCache3Zone(true, true, false, 3U, 0U, false, 48U, 32U, 4096U, false));
 
     // P0-2 Regression: PrepL1Map<false> Kb1Raw bank (32 KiB) strictly disjoint from Rhs/Batch and <= 512 KiB!
+    // Dead 2 KiB SchurMm1 reclaimed: 480 KiB (Case A) / 472 KiB (Fuse).
     using L1A = KcpV2::PrepL1Map<false>;
-    static_assert(L1A::kEnd == 482U * 1024U && L1A::kEnd <= 512U * 1024U);
+    static_assert(L1A::kEnd == 480U * 1024U && L1A::kEnd <= 512U * 1024U);
     static_assert(L1A::kKb1RawBase >= L1A::kBatchBase + 2U * L1A::kBatchSlotBytes);
     static_assert(L1A::kKb1RawBytes == 32U * 1024U);
-    static_assert(KcpV2::PrepL1Map<true>::kEnd == 474U * 1024U && KcpV2::PrepL1Map<true>::kEnd <= 512U * 1024U);
+    static_assert(KcpV2::PrepL1Map<true>::kEnd == 472U * 1024U && KcpV2::PrepL1Map<true>::kEnd <= 512U * 1024U);
 
     std::printf("W69_T3_CPP_OK\n");
     return 0;
@@ -115,18 +116,17 @@ class TestKcpWave69Track3(unittest.TestCase):
         self.assertIn("512U * 1024U", sum64_src)
         prep_src = (op_root / "op_kernel" / "arch35_v2" / "prep_tile_v2.h").read_text()
         fwd_src = (op_root / "op_kernel" / "arch35_v2" / "fwd_tile_v2.h").read_text()
-        self.assertIn("KCP_V2_CUBE_SCHUR_T10", prep_src)
+        self.assertNotIn("CubeSchurT10", prep_src)
+        self.assertNotIn("SchurMm1", prep_src)
+        self.assertNotIn("RunPrepTileV2(", prep_src)
         self.assertIn("KCP_V2_SMART_ZONEH_BYPASS", prep_src)
         self.assertIn("kKb1Ready0", prep_src)
-        self.assertIn("kUseCubeSchur = Traits::kCubeSchurT10 && !WriteTrainAux", prep_src)
-        self.assertIn("kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux", prep_src)
         self.assertIn("StoreStateNd(h0Save, FwdVColUbMap::kVcDhUbL, FwdVColUbMap::kVcWhUbL, lane, vFirst);", fwd_src)
         self.assertIn("StoreStateNd(h0Save, FwdVColUbMap::kVcHUbL, FwdVColUbMap::kVcWhUbL, lane, vFirst);", fwd_src)
         gf_src = (op_root / "op_kernel" / "arch35" / "gather_forward.h").read_text()
         self.assertIn("Schedule::multiRoot || (p_.firstSource < p_.rank)", gf_src)
         self.assertIn("td->preNumRanks, td->postNumRanks, stream, uHeads, workers, td->tokens, mr", tiling_src)
         self.assertIn("L1M::Kb1Raw(slot, b)", prep_src)
-        self.assertEqual(prep_src.count("kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux"), 2)
         self.assertEqual(shmem.PROTOCOL_WORDS, 27)
 
 

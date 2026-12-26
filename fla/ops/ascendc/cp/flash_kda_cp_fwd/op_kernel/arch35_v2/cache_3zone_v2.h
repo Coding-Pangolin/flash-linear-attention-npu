@@ -15,8 +15,6 @@ constexpr uint32_t kHalfChunkRows = 16U;
 constexpr uint32_t kPairRows = 64U;
 constexpr uint32_t kDim = 128U;
 constexpr uint32_t kWidth = 256U;
-constexpr uint32_t kFractal = 16U;
-constexpr uint32_t kDefaultSuperTilePairs = 8U;
 constexpr uint32_t kRank0RingMaxPairs     = 16U;
 
 // Non-power-of-2 per-head pair stride to eliminate 28-core L2 set-associativity conflicts
@@ -28,14 +26,6 @@ __aicore__
 inline uint32_t CacheHeadStridePairsV2(uint32_t totalPairs)
 {
     return (totalPairs >= 16U && (totalPairs & 7U) == 0U) ? (totalPairs + 17U) : totalPairs;
-}
-
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-__aicore__
-#endif
-constexpr uint32_t RingSuperTilePairsV2(uint32_t superTilePairs)
-{
-    return (superTilePairs > kRank0RingMaxPairs) ? kRank0RingMaxPairs : superTilePairs;
 }
 
 // ============================================================================
@@ -111,16 +101,10 @@ static_assert(kPrepCoreScratchBytes == 4096U);
 // Phase 1 State / Affine Summary & Per-Core L2 Scratch Geometry
 constexpr uint32_t kStateBytes           = kDim * kDim * sizeof(float);       //  65,536 B ( 64 KiB: [128, 128] FP32)
 constexpr uint32_t kSummaryBytes         = kDim * kWidth * sizeof(float);     // 131,072 B (128 KiB: [128, 256] FP32 = [E | M])
-// Asymmetric Sum64 per-core L2-resident scratch:
-//   [0 .. 128 KiB):   S_A Super-Tile spill (2 lanes x 64 KiB FP32 NZ)
-//   [128 .. 256 KiB): S_B working state    (2 lanes x 64 KiB FP32 NZ, 2x8K Ping-Pong streamed)
-//   [256 .. 384 KiB): tmpEarlySummary      ([128, 256] FP32 ND for non-aliasing compose)
-//   [384 .. 512 KiB): tmpLateSummary       ([128, 256] FP32 ND for non-aliasing compose)
+// Per-core Sum128 E||M & Rank0Ring KV-transpose L2-resident scratch (528 KiB / core,
+// +16 KiB non-power-of-2 anti-conflict stride; aliased by FwdTile 128 KiB scratch).
 constexpr uint32_t kSumCoreSaOff         = 0U;
-constexpr uint32_t kSumCoreSbOff         = kSummaryBytes;                     // 128 KiB
-constexpr uint32_t kSumCoreTmpEarlyOff   = 2U * kSummaryBytes;                // 256 KiB
-constexpr uint32_t kSumCoreTmpLateOff    = 3U * kSummaryBytes;                // 384 KiB
-constexpr uint32_t kSumCoreScratchBytes  = 4U * kSummaryBytes + 16U * 1024U;  // 528 KiB / core (+16 KiB non-pow2 L2 anti-conflict stride)
+constexpr uint32_t kSumCoreScratchBytes  = 4U * kSummaryBytes + 16U * 1024U;  // 528 KiB / core
 // FwdTile per-core L2-resident state spill for Rank0 L2 Ring:
 //   [0 .. 64 KiB):   H_A (2 lanes x 32 KiB FP32 NZ)
 //   [64 .. 128 KiB): H_B (2 lanes x 32 KiB FP32 NZ)
@@ -132,38 +116,6 @@ static_assert(kStateBytes == 65536U);
 static_assert(kSummaryBytes == 131072U);
 static_assert(kSumCoreScratchBytes == 540672U);
 static_assert(kFwdCoreScratchBytes == 131072U);
-
-// ============================================================================
-// TailSplitGroup Scheduling (Pair64-aligned, >= 4 Pairs/core guard)
-// ============================================================================
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-__aicore__
-#endif
-inline uint32_t TailSplitGroupV2(uint32_t heads, uint32_t workers, uint32_t fullPairs)
-{
-    if (workers == 0U || heads == 0U) {
-        return 1U;
-    }
-    const uint32_t tailHeads = heads % workers;
-    if (tailHeads == 0U) {
-        return 1U;
-    }
-    const uint32_t p = workers / tailHeads;
-    if (p < 2U || fullPairs < p * 4U) {
-        return 1U;
-    }
-    return p;
-}
-
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-__aicore__
-#endif
-inline void TailSplitPairRange(uint32_t fullPairs, uint32_t p, uint32_t subId,
-                               uint32_t& pairBegin, uint32_t& pairEnd)
-{
-    pairBegin = (fullPairs * subId) / p;
-    pairEnd   = (fullPairs * (subId + 1U)) / p;
-}
 
 // ============================================================================
 // Intra-Core 3-Way Fence (AIC + AIV0 + AIV1 within same MIX core, ZERO SyncAll)
@@ -239,90 +191,6 @@ struct Cache3ZoneLayout {
         return ZoneHCubeBytes() + ZoneHAivUBytes() + ZoneHAivDBytes() + ZoneCFwdBytes();
     }
 
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-    __aicore__
-#endif
-    inline uint64_t HCubePairOffset(uint32_t head, uint32_t pair) const
-    {
-        return (static_cast<uint64_t>(head) * maxPairsPerHead + pair) * kHCubePairBytes;
-    }
-
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-    __aicore__
-#endif
-    inline uint64_t HAivUPairOffset(uint32_t head, uint32_t pair) const
-    {
-        return ZoneHCubeBytes() + (static_cast<uint64_t>(head) * maxPairsPerHead + pair) * kHAivUPairBytes;
-    }
-
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-    __aicore__
-#endif
-    inline uint64_t HAivDPairOffset(uint32_t head, uint32_t pair) const
-    {
-        return ZoneHCubeBytes() + ZoneHAivUBytes() +
-               (static_cast<uint64_t>(head) * maxPairsPerHead + pair) * kHAivDPairBytes;
-    }
-
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-    __aicore__
-#endif
-    inline uint64_t CFwdPairOffset(uint32_t head, uint32_t pair) const
-    {
-        return ZoneHCubeBytes() + ZoneHAivUBytes() + ZoneHAivDBytes() +
-               (static_cast<uint64_t>(head) * maxPairsPerHead + pair) * kCFwdPairBytes;
-    }
-
-#if defined(__CCE_KT_TEST__) || defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
-    __aicore__ inline GM_ADDR W0Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HCubePairOffset(head, pair) + kHCubeOffW0;
-    }
-    __aicore__ inline GM_ADDR W1Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HCubePairOffset(head, pair) + kHCubeOffW1;
-    }
-    __aicore__ inline GM_ADDR Kbar0Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HCubePairOffset(head, pair) + kHCubeOffKbar0;
-    }
-    __aicore__ inline GM_ADDR Kbar1Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HCubePairOffset(head, pair) + kHCubeOffKbar1;
-    }
-    __aicore__ inline GM_ADDR U0Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HAivUPairOffset(head, pair) + kHAivOffU0;
-    }
-    __aicore__ inline GM_ADDR U1Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HAivUPairOffset(head, pair) + kHAivOffU1;
-    }
-    __aicore__ inline GM_ADDR D64Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + HAivDPairOffset(head, pair);
-    }
-    __aicore__ inline GM_ADDR Qbar0Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + CFwdPairOffset(head, pair) + kCFwdOffQbar0;
-    }
-    __aicore__ inline GM_ADDR Qbar1Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + CFwdPairOffset(head, pair) + kCFwdOffQbar1;
-    }
-    __aicore__ inline GM_ADDR Aqk0Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + CFwdPairOffset(head, pair) + kCFwdOffAqk0;
-    }
-    __aicore__ inline GM_ADDR B10Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + CFwdPairOffset(head, pair) + kCFwdOffB10;
-    }
-    __aicore__ inline GM_ADDR Aqk1Addr(GM_ADDR base, uint32_t head, uint32_t pair) const
-    {
-        return base + CFwdPairOffset(head, pair) + kCFwdOffAqk1;
-    }
-#endif
 };
 
 } // namespace KcpV2

@@ -22,10 +22,6 @@
 #define KCP_V2_BYPASS_COLD_L2 1
 #endif
 
-#ifndef KCP_V2_CUBE_SCHUR_T10
-#define KCP_V2_CUBE_SCHUR_T10 0
-#endif
-
 #ifndef KCP_V2_SMART_ZONEH_BYPASS
 #define KCP_V2_SMART_ZONEH_BYPASS 1
 #endif
@@ -55,7 +51,6 @@ struct PrepKeyTraits {
     static constexpr bool kGuard = (KeyId != 0U);
     static constexpr bool kGuardNeedsVecCheck =
         kGuard && (kFlex || kGate != GateKindV2::BoundedSigmoid || !kSigmoidBeta);
-    static constexpr bool kCubeSchurT10 = (KCP_V2_CUBE_SCHUR_T10 != 0);
 };
 
 // ============================================================================
@@ -235,13 +230,12 @@ struct PrepL1Map {
     static constexpr uint32_t kBtOffT         = 96U * kKiB;                        //   8 KiB
     static constexpr uint32_t kBtOffM10       = 104U * kKiB;                       //   4 KiB
     static constexpr uint32_t kBtOffExtra     = 108U * kKiB;                       // 4K G10 (Case A) / 16K FuseKb1 (Fuse)
-    static constexpr uint32_t kSchurMm1Base   = kBatchBase + 2U * kBatchSlotBytes; // 448 KiB (Case A) / 472 KiB (Fuse)
-    static constexpr uint32_t kKb1RawBase     = kSchurMm1Base + 2U * kKiB;         // 450 KiB (Case A) / 474 KiB (Fuse)
+    static constexpr uint32_t kKb1RawBase     = kBatchBase + 2U * kBatchSlotBytes; // 448 KiB (Case A) / 472 KiB (Fuse)
     static constexpr uint32_t kKb1RawBytes    = SingleQuantFuse ? 0U : (2U * 2U * 8U * kKiB); // 32 KiB disjoint unscaled K_beta1 (Case A)
-    static constexpr uint32_t kEnd            = kKb1RawBase + kKb1RawBytes;        // 482 KiB (Case A) / 474 KiB (Fuse)
+    static constexpr uint32_t kEnd            = kKb1RawBase + kKb1RawBytes;        // 480 KiB (Case A) / 472 KiB (Fuse)
 
-    static_assert(!SingleQuantFuse || kEnd == 474U * 1024U, "Full-duplex Fuse L1 must be 474 KiB");
-    static_assert(SingleQuantFuse || kEnd == 482U * 1024U, "Full-duplex Case A L1 must be 482 KiB");
+    static_assert(!SingleQuantFuse || kEnd == 472U * 1024U, "Full-duplex Fuse L1 must be 472 KiB");
+    static_assert(SingleQuantFuse || kEnd == 480U * 1024U, "Full-duplex Case A L1 must be 480 KiB");
     static_assert(kEnd <= 512U * 1024U, "PrepTile V2.2 L1 exceeds 512 KiB hardware limit");
     static_assert(SingleQuantFuse || (kKb1RawBase >= kBatchBase + 2U * kBatchSlotBytes),
                   "Case A Kb1Raw L1 bank must be strictly disjoint from Rhs/Batch slots");
@@ -303,10 +297,6 @@ struct PrepL1Map {
     static __aicore__ inline uint32_t FuseW1(uint32_t slot)
     {
         return kScoreBase + slot * kScoreSlotBytes + kScOffKPlusB;
-    }
-    static __aicore__ inline uint32_t SchurMm1(uint32_t b, uint32_t lane)
-    {
-        return kSchurMm1Base + (b * 2U + lane) * 512U;
     }
     static __aicore__ inline uint32_t Kb1Raw(uint32_t slot, uint32_t b)
     {
@@ -767,11 +757,11 @@ __aicore__ inline __attribute__((always_inline)) void CubeFormScoresBatch(
 
 // Compute [W_0 | U_0] and PreMerge64 [W_1' | U_1'] IN-PLACE in Cube L0C -> direct 3-Zone GM!
 // V2.2-B2 upgrades:
-//   1) Batched Cube Schur T_10 (gated by CubeSchurT10 = Traits::kNormalizeQK)
+//   1) Pure AIV FP32 T_10 already in TMat(slot, b, lane) (BF16 Cube Schur permanently removed)
 //   2) Decoupled Kb1Ready (F8/F9)
 //   3) Early PIPE_MTE1 SlotFree (F3/F7)
 //   4) Smart Zone H L2 Bypass (BypassColdZoneL2 && totalPairs > 64U)
-template <bool SingleQuantFuse, bool CubeSchurT10, bool BypassColdZoneL2>
+template <bool SingleQuantFuse, bool BypassColdZoneL2>
 __aicore__ inline __attribute__((always_inline)) void CubeFormWuPreMergeBatch(
     const __gm__ PrepTileArgs* args, uint64_t cacheBasePair,
     uint32_t basePair, uint32_t batchCount, uint32_t slot, uint32_t totalChunks,
@@ -779,71 +769,6 @@ __aicore__ inline __attribute__((always_inline)) void CubeFormWuPreMergeBatch(
 {
     using L1M = PrepL1Map<SingleQuantFuse>;
     WaitBothAivMte1(PrepFlags::InvReady(slot));
-
-    // Phase S1+S2: Batched Cube Schur T_10 = T_11 @ (L_10 @ T_00) in L0C [216..224 KiB)
-    if constexpr (CubeSchurT10) {
-        const uint32_t kL0cMm1Base = 216U * 1024U;
-        const uint32_t kL0cT10Base = 220U * 1024U;
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                const uint32_t tBase = L1M::TMat(slot, b, lane);
-                LoadL1ToL0A(idx * 512U, tBase + 512U, 16U, 16U);   // L_10
-                LoadL1ToL0B_NN(idx * 512U, tBase + 0U, 16U, 16U);  // T_00
-            }
-        }
-        AscendC::SetFlag<AscendC::HardEvent::MTE1_M>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE1_M>(0);
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                MmadRun(kL0cMm1Base + idx * 1024U, idx * 512U, idx * 512U, 16U, 16U, 16U, true);
-            }
-        }
-        AscendC::SetFlag<AscendC::HardEvent::M_FIX>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::M_FIX>(0);
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                CopyL0cToL1Bf16(L1M::SchurMm1(b, lane), kL0cMm1Base + idx * 1024U, 16U, 16U);
-            }
-        }
-        AscendC::SetFlag<AscendC::HardEvent::FIX_MTE1>(2);
-
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                LoadL1ToL0A(2048U + idx * 512U, L1M::TMat(slot, b, lane) + 1536U, 16U, 16U); // T_11
-            }
-        }
-        AscendC::WaitFlag<AscendC::HardEvent::FIX_MTE1>(2);
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                LoadL1ToL0B_NN(2048U + idx * 512U, L1M::SchurMm1(b, lane), 16U, 16U);        // mm1
-            }
-        }
-        AscendC::SetFlag<AscendC::HardEvent::MTE1_M>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE1_M>(0);
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                MmadRun(kL0cT10Base + idx * 1024U, 2048U + idx * 512U, 2048U + idx * 512U, 16U, 16U, 16U, true);
-            }
-        }
-        AscendC::SetFlag<AscendC::HardEvent::M_FIX>(0);
-        AscendC::SetFlag<AscendC::HardEvent::M_MTE1>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::M_FIX>(0);
-        for (uint32_t b = 0U; b < batchCount; ++b) {
-            for (uint32_t lane = 0U; lane < 2U; ++lane) {
-                const uint32_t idx = b * 2U + lane;
-                CopyL0cToL1Bf16(L1M::TMat(slot, b, lane) + 512U, kL0cT10Base + idx * 1024U, 16U, 16U);
-            }
-        }
-        AscendC::SetFlag<AscendC::HardEvent::FIX_MTE1>(3);
-        AscendC::WaitFlag<AscendC::HardEvent::FIX_MTE1>(3);
-        AscendC::WaitFlag<AscendC::HardEvent::M_MTE1>(0);
-    }
 
     if constexpr (!SingleQuantFuse) {
         AscendC::WaitFlag<AscendC::HardEvent::FIX_MTE1>(1);
@@ -2821,7 +2746,6 @@ __aicore__ inline __attribute__((always_inline)) void RunP0BuildAndExportChunk(
         KCP_V2_STEP1_UPD(v15, vk, 15U, K, bcastPtr, maskAll);                                    \
     } while (0)
 
-template <bool CubeSchurT10>
 __aicore__ inline __attribute__((always_inline)) void RunP2BatchInverse(
     uint32_t slot, uint32_t batchCount, uint32_t betaF32BaseUb)
 {
@@ -3001,36 +2925,6 @@ __aicore__ inline __attribute__((always_inline)) void RunP2BatchInverse(
                  UbT<float>(PrepUbMap::kP2TDiag + qOff11 * 4U, 16U * 64U), gatherDiag);
         PipeBarrier<PIPE_V>();
 
-        if constexpr (CubeSchurT10) {
-            // V2.2-B2 Cube Schur Offload: pack [T_00, L_10; 0, T_11] BF16 NZ into tNzDst
-            __VEC_SCOPE__ {
-                MaskReg all = CreateMask<float, MaskPattern::ALL>();
-                MaskReg bf16All = CreateMask<bfloat16_t, MaskPattern::ALL>();
-                RegTensor<uint16_t> zeroBf;
-                Duplicate(zeroBf, static_cast<uint16_t>(0));
-                DataCopy(reinterpret_cast<__ubuf__ uint16_t*>(tNzDst) + 512U, zeroBf, bf16All);
-                DataCopy(reinterpret_cast<__ubuf__ uint16_t*>(tNzDst) + 640U, zeroBf, bf16All);
-                for (uint16_t k = 0U; k < 4U; ++k) {
-                    RegTensor<float> f0, f1, f2;
-                    RegTensor<bfloat16_t> b0, b1, b2;
-                    DataCopy(f0, t00Contig + k * 64U);
-                    DataCopy(f1, l10Src    + k * 64U);
-                    DataCopy(f2, t11Contig + k * 64U);
-                    Cast<bfloat16_t, float, kF2bfZero>(b0, f0, all);
-                    Cast<bfloat16_t, float, kF2bfZero>(b1, f1, all);
-                    Cast<bfloat16_t, float, kF2bfZero>(b2, f2, all);
-                    DataCopy<uint32_t, StoreDist::DIST_PACK_B32>(
-                        reinterpret_cast<__ubuf__ uint32_t*>(tNzDst + k * 64U),
-                        reinterpret_cast<RegTensor<uint32_t>&>(b0), all);
-                    DataCopy<uint32_t, StoreDist::DIST_PACK_B32>(
-                        reinterpret_cast<__ubuf__ uint32_t*>(tNzDst + 256U + k * 64U),
-                        reinterpret_cast<RegTensor<uint32_t>&>(b1), all);
-                    DataCopy<uint32_t, StoreDist::DIST_PACK_B32>(
-                        reinterpret_cast<__ubuf__ uint32_t*>(tNzDst + 768U + k * 64U),
-                        reinterpret_cast<RegTensor<uint32_t>&>(b2), all);
-                }
-            }
-        } else {
         __VEC_SCOPE__ {
             MaskReg all = CreateMask<float, MaskPattern::ALL>();
             MaskReg bf16All = CreateMask<bfloat16_t, MaskPattern::ALL>();
@@ -3160,7 +3054,6 @@ __aicore__ inline __attribute__((always_inline)) void RunP2BatchInverse(
                     reinterpret_cast<__ubuf__ uint32_t*>(tNzDst + 768U + k * 64U),
                     reinterpret_cast<RegTensor<uint32_t>&>(b2), all);
             }
-        }
         }
         PipeBarrier<PIPE_V>();
     }
@@ -3570,10 +3463,8 @@ __aicore__ inline __attribute__((always_inline)) void RunAivP2PostBatch(
         }
     }
 
-    // WriteTrainAux (Keys 13/19 RECOMPUTE) exports full inverse T = [T_00, T_10; 0, T_11] from UB to trainAkk,
-    // so Cube Schur offload (which computes T_10 in Cube L1 only) is strictly gated to !WriteTrainAux.
-    constexpr bool kUseCubeSchur = Traits::kCubeSchurT10 && !WriteTrainAux;
-    RunP2BatchInverse<kUseCubeSchur>(slot, batchCount, PrepUbMap::SavedBetaF32(slot, 0U));
+    // Pure AIV FP32 triangular inversion across all 23 keys (matches ATK/FLA/IEEE FP32 reference).
+    RunP2BatchInverse(slot, batchCount, PrepUbMap::SavedBetaF32(slot, 0U));
 
     SetFlag<HardEvent::V_MTE3>(5);
     WaitFlag<HardEvent::V_MTE3>(5);
@@ -3612,178 +3503,6 @@ __aicore__ inline __attribute__((always_inline)) void RunAivP2PostBatch(
 } // namespace DetailVec
 
 #endif // __DAV_C310_VEC__
-
-// ============================================================================
-// Unified PrepTileV2 Entry Point (MIX AIC + 2x AIV)
-// ============================================================================
-template <uint32_t KeyId,
-          bool GateFp32 = false,
-          bool BetaFp32 = false,
-          bool SingleQuantFuse = (KCP_V2_SINGLE_QUANT_FUSE != 0),
-          bool BypassRawL2 = true,
-          bool BypassColdZoneL2 = (KCP_V2_BYPASS_COLD_L2 != 0),
-          bool WriteTrainAux = false>
-__aicore__ inline __attribute__((always_inline)) void RunPrepTileV2(const __gm__ PrepTileArgs* args)
-{
-    const uint32_t totalChunks = args->totalChunks;
-    const uint32_t totalPairs  = args->totalPairs;
-
-#if defined(__DAV_C310_CUBE__)
-    const uint32_t coreId = AscendC::GetBlockIdx();
-    if (coreId >= args->numCores) {
-        return;
-    }
-    DetailCube::InitCubeSpr();
-    int64_t tStartCube = 0;
-    if (args->laneCycles != 0ULL) {
-        tStartCube = AscendC::GetSystemCycle();
-    }
-
-    bool initUpper0 = true;
-    bool initUpper1 = true;
-    const uint32_t totalWork = args->heads * totalPairs;
-    const uint32_t workStart = (totalWork * coreId) / args->numCores;
-    const uint32_t workEnd   = (totalWork * (coreId + 1U)) / args->numCores;
-    uint32_t wCur = workStart;
-    while (wCur < workEnd) {
-        const uint32_t head      = wCur / totalPairs;
-        const uint32_t pStart    = wCur - head * totalPairs;
-        const uint32_t remInHead = totalPairs - pStart;
-        const uint32_t segPairs  = (workEnd - wCur < remInHead) ? (workEnd - wCur) : remInHead;
-        wCur += segPairs;
-
-        const uint64_t headPairBase = static_cast<uint64_t>(head) * args->maxPairs;
-        const uint32_t numBatches   = (segPairs + 1U) / 2U;
-        // Single unified zero-bubble loop: WU(k-1) FIRST (releases SlotFree early!), Scores(k) SECOND (overlaps P0(k+1))!
-        for (uint32_t k = 0U; k <= numBatches; ++k) {
-            if (k > 0U) {
-                const uint32_t prevBase = pStart + (k - 1U) * 2U;
-                const uint32_t prevCnt  = ((k - 1U) * 2U + 2U <= segPairs) ? 2U : 1U;
-                constexpr bool kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux;
-                DetailCube::CubeFormWuPreMergeBatch<SingleQuantFuse, kUseCubeSchur, BypassColdZoneL2>(
-                    args, headPairBase + prevBase, prevBase, prevCnt, (k - 1U) & 1U, totalChunks,
-                    (k > 1U));
-            }
-            if (k < numBatches) {
-                const uint32_t curBase = pStart + k * 2U;
-                const uint32_t curCnt  = (k * 2U + 2U <= segPairs) ? 2U : 1U;
-                DetailCube::CubeFormScoresBatch<SingleQuantFuse, BypassColdZoneL2>(
-                    args, headPairBase + curBase, curBase, curCnt, k & 1U, totalChunks,
-                    (k > 0U), initUpper0, initUpper1);
-            }
-        }
-        if (numBatches > 0U) {
-            AscendC::WaitFlag<AscendC::HardEvent::FIX_M>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::FIX_M>(1);
-        }
-        AscendC::PipeBarrier<PIPE_ALL>();
-    }
-
-    if (args->laneCycles != 0ULL) {
-        AscendC::PipeBarrier<PIPE_ALL>();
-        __gm__ int64_t* cyc = reinterpret_cast<__gm__ int64_t*>(args->laneCycles) + coreId * 4U;
-        cyc[0] = AscendC::GetSystemCycle() - tStartCube;
-    }
-
-#elif defined(__DAV_C310_VEC__)
-    // dav_3510 MIX_AIC_1_2: AIV GetBlockIdx() returns 0..2*N-1 (worker = idx>>1, lane = idx&1)
-    const uint32_t rawBlk = AscendC::GetBlockIdx();
-    const uint32_t coreId = rawBlk >> 1U;
-    const uint32_t lane   = rawBlk & 1U;
-    if (coreId >= args->numCores) {
-        return;
-    }
-
-    using Traits = PrepKeyTraits<KeyId>;
-    DetailVec::InitPersistentTables();
-
-    int64_t tStartVec = 0;
-    if (args->laneCycles != 0ULL) {
-        tStartVec = AscendC::GetSystemCycle();
-    }
-
-    const uint32_t seqLen = args->seqLen;
-    const uint32_t dtBiasUb = PrepUbMap::kInput + PrepUbMap::kInOffAux + PrepUbMap::kAuxOffDtBias;
-    const uint32_t totalWork = args->heads * totalPairs;
-    const uint32_t workStart = (totalWork * coreId) / args->numCores;
-    const uint32_t workEnd   = (totalWork * (coreId + 1U)) / args->numCores;
-    uint32_t wCur = workStart;
-
-    while (wCur < workEnd) {
-        const uint32_t head      = wCur / totalPairs;
-        const uint32_t pStart    = wCur - head * totalPairs;
-        const uint32_t remInHead = totalPairs - pStart;
-        const uint32_t segPairs  = (workEnd - wCur < remInHead) ? (workEnd - wCur) : remInHead;
-        wCur += segPairs;
-
-        const uint64_t headPairBase = static_cast<uint64_t>(head) * args->maxPairs;
-        const uint32_t numBatches   = (segPairs + 1U) / 2U;
-        const uint32_t qkHead = head / args->qkGroup;
-        // V1 LogAlpha contract: Key 0 BoundedSigmoid takes pre-exp alpha > 0 (default 1.0);
-        // Key 8 Softplus takes log-space A_log (default 0.0, exp computed in RunP0GateNormTreeCumsum).
-        float alpha = (Traits::kGate == GateKindV2::BoundedSigmoid) ? 1.0f : 0.0f;
-        if constexpr (Traits::kGate != GateKindV2::DirectLog) {
-            if (args->aLog != 0ULL) {
-                alpha = reinterpret_cast<__gm__ const float*>(args->aLog)[head];
-            }
-            if (args->dtBias != 0ULL) {
-                AscendC::GlobalTensor<float> dtGm;
-                dtGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(args->dtBias) + static_cast<uint64_t>(head) * kDim);
-                AscendC::DataCopy(DetailVec::UbT<float>(dtBiasUb, kDim), dtGm, kDim);
-                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(5);
-                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(5);
-            } else {
-                AscendC::Duplicate(DetailVec::UbT<float>(dtBiasUb, kDim), 0.0f, kDim);
-                AscendC::PipeBarrier<PIPE_V>();
-            }
-        }
-
-        if (numBatches > 0U) {
-            // Single unified zero-bubble loop across balanced (head, pStart..pStart+segPairs) segment!
-            uint32_t repairedMask = 0U;
-            for (uint32_t k = 0U; k <= numBatches; ++k) {
-                if (k < numBatches) {
-                    const uint32_t curBase = pStart + k * 2U;
-                    const uint32_t curCnt  = (k * 2U + 2U <= segPairs) ? 2U : 1U;
-                    DetailVec::RunAivP0Batch<KeyId, GateFp32, BetaFp32, SingleQuantFuse, BypassRawL2, BypassColdZoneL2, WriteTrainAux>(
-                        args, headPairBase + curBase, coreId, lane, head, qkHead, seqLen, totalChunks, alpha,
-                        k & 1U, curBase, curCnt, (k > 0U), (k >= 2U), (k >= 2U), (k >= 2U), repairedMask);
-                }
-                if (k > 0U) {
-                    const uint32_t prevBase = pStart + (k - 1U) * 2U;
-                    const uint32_t prevCnt  = ((k - 1U) * 2U + 2U <= segPairs) ? 2U : 1U;
-                    const bool prefNext     = (k + 1U < numBatches);
-                    const uint32_t nextBase = pStart + (k + 1U) * 2U;
-                    const uint32_t nextCnt  = ((k + 1U) * 2U + 2U <= segPairs) ? 2U : 1U;
-                    DetailVec::RunAivP2PostBatch<KeyId, GateFp32, BetaFp32, SingleQuantFuse, BypassRawL2, BypassColdZoneL2, WriteTrainAux>(
-                        args, headPairBase + prevBase, coreId, lane, head, head, qkHead, seqLen, totalChunks,
-                        (k - 1U) & 1U, prevBase, prevCnt, (k == numBatches && numBatches >= 2U),
-                        prefNext, nextBase, nextCnt, repairedMask);
-                }
-            }
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(2);
-            if (numBatches >= 2U) {
-                DetailVec::WaitCubeMte3(PrepFlags::SlotFree((numBatches - 2U) & 1U));
-            }
-            DetailVec::WaitCubeMte3(PrepFlags::SlotFree((numBatches - 1U) & 1U));
-            AscendC::PipeBarrier<PIPE_ALL>();
-        }
-    }
-
-    if (args->laneCycles != 0ULL) {
-        AscendC::PipeBarrier<PIPE_ALL>();
-        __gm__ int64_t* cyc = reinterpret_cast<__gm__ int64_t*>(args->laneCycles) + coreId * 4U + 1U + lane;
-        *cyc = AscendC::GetSystemCycle() - tStartVec;
-    }
-#else
-    (void)args;
-    (void)totalChunks;
-    (void)totalPairs;
-#endif
-}
 
 // ============================================================================
 // Contract #1: Contiguous Pair-Range PrepTile Entry for Super-Tile & r0 L2 Ring
@@ -3842,8 +3561,7 @@ __aicore__ inline __attribute__((always_inline)) void RunPrepTileDualRangeV2(
             const uint32_t base = (isB ? pairBeginB : pairBeginA) + off;
             const uint32_t cnt  = (off + 2U <= pCnt) ? 2U : 1U;
             const uint64_t cBase = (isB ? cachePairBaseB : cachePairBaseA) + off;
-            constexpr bool kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux;
-            DetailCube::CubeFormWuPreMergeBatch<SingleQuantFuse, kUseCubeSchur, kBypassColdL2>(
+            DetailCube::CubeFormWuPreMergeBatch<SingleQuantFuse, kBypassColdL2>(
                 args, cBase, base, cnt, pb & 1U, totalChunks, (k > 1U));
         }
         if (k < totalBatches) {

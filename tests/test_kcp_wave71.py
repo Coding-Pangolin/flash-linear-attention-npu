@@ -38,10 +38,10 @@ class TestWave71TrainRecompute(unittest.TestCase):
         # Killer B: no legacy mask=16 AscendC::Copy NZ->ND in RunAsyncPostInvWriteback
         self.assertNotIn("CopyRepeatParams cp{1, 1, 2, 1}", src[idx_post:idx_post_end])
         self.assertIn("DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(aqkNd + 0U", src[idx_post:idx_post_end])
-        # Global Pure-FP32 AIV Schur T_10 lock (KCP_V2_CUBE_SCHUR_T10 == 0 for ATK Double-Benchmark!)
-        self.assertIn("#define KCP_V2_CUBE_SCHUR_T10 0", src)
-        self.assertIn("kUseCubeSchur = Traits::kCubeSchurT10 && !WriteTrainAux;", src)
-        self.assertEqual(src.count("kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux;"), 2)
+        # Global Pure-FP32 AIV inversion permanently locked (BF16 Cube Schur T_10 dead path removed)
+        self.assertNotIn("CubeSchurT10", src)
+        self.assertNotIn("KCP_V2_CUBE_SCHUR_T10", src)
+        self.assertNotIn("SchurMm1", src)
         self.assertIn("DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(akkNd + g * 256U + 0U", src)
 
     def test_r0_ring_hbm_reclaim_and_budget_decouple(self):

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Wave 70 white-box CPU tests:
-- RawQk + FlexMath Batched Cube Schur T_10 unlock (PrepKeyTraits::kCubeSchurT10)
+- Global Pure AIV FP32 inversion across all 23 keys (BF16 Cube Schur permanently removed)
 - 1-Pass Speculative Guard + Cold Re-Eval from untouched gBase + Single-ReduceMax + V_S hiding
 - Full-fleet 19-Key Clean-Sheet V2.2-B5 (Keys 0..11, 13, 14, 16, 17, 19, 20, 22[math==0])
   + 4-Key E||M BlockSummary64 (Keys 12, 15, 18, 21) = 23/23 complete
@@ -30,7 +30,6 @@ template <uint32_t K>
 void CheckStaticTraits() {
     using T = PrepKeyTraits<K>;
     static_assert(!T::kFlex);
-    static_assert(KCP_V2_CUBE_SCHUR_T10 == 0 && T::kCubeSchurT10 == false, "Wave 70 locks pure AIV FP32 inverse (KCP_V2_CUBE_SCHUR_T10 == 0)");
     static_assert(T::kGuard == (K != 0U));
     static_assert(T::kCaptureDiag == (K != 0U));
     static_assert(T::kNormalizeQK == ((K & 2U) == 0U));
@@ -53,9 +52,9 @@ int main() {
     CheckStaticTraits<10U>();
     CheckStaticTraits<11U>();
 
-    // FlexMath (Keys 14, 17, 20): CubeSchurT10 enabled at trait level (gated by !WriteTrainAux for 14/20, active for 17!)
+    // FlexMath (Keys 14, 17, 20): pure AIV FP32 inverse with speculative guard & diagonal capture
     using TF = PrepKeyTraits<kPrepKeyFlex>;
-    static_assert(TF::kFlex && TF::kGuard && TF::kGuardNeedsVecCheck && TF::kCaptureDiag && !TF::kCubeSchurT10);
+    static_assert(TF::kFlex && TF::kGuard && TF::kGuardNeedsVecCheck && TF::kCaptureDiag);
 
     // Full-fleet 23-Key routing table: 19 V2.2-B5 keys + 4 Sum64EM keys (12/15/18/21)
     uint32_t v2Count = 0U;
@@ -66,11 +65,10 @@ int main() {
     }
     assert(v2Count == 19U);
 
-    // L1 disjoint banks strictly within 512 KiB
+    // L1 disjoint banks strictly within 512 KiB (dead 2 KiB SchurMm1 reclaimed -> 480 KiB)
     using L1A = PrepL1Map<false>;
-    static_assert(L1A::kEnd == 482U * 1024U && L1A::kEnd <= 512U * 1024U);
-    static_assert(L1A::kSchurMm1Base >= L1A::kBatchBase + 2U * L1A::kBatchSlotBytes);
-    static_assert(L1A::kKb1RawBase >= L1A::kSchurMm1Base + 2U * 1024U);
+    static_assert(L1A::kEnd == 480U * 1024U && L1A::kEnd <= 512U * 1024U);
+    static_assert(L1A::kKb1RawBase == L1A::kBatchBase + 2U * L1A::kBatchSlotBytes);
 
     std::printf("W70_RAWQK_ALLKEYS_CPP_OK\n");
     return 0;
@@ -107,9 +105,10 @@ class TestKcpWave70(unittest.TestCase):
         self.assertIn("kEarlyVsAfterGate", prep_src)
         self.assertIn("kGuardNeedsVecCheck", prep_src)
         self.assertNotIn("SaveStepForGuard", prep_src)
-        # Ensure WriteTrainAux still disables Cube Schur T_10 (10-tensor trainAkk preserved)
-        self.assertIn("kUseCubeSchur = Traits::kCubeSchurT10 && !WriteTrainAux", prep_src)
-        self.assertEqual(prep_src.count("kUseCubeSchur = PrepKeyTraits<KeyId>::kCubeSchurT10 && !WriteTrainAux"), 2)
+        # Global Pure AIV FP32 inversion permanently locked (dead CubeSchurT10 & SchurMm1 removed)
+        self.assertNotIn("CubeSchurT10", prep_src)
+        self.assertNotIn("KCP_V2_CUBE_SCHUR_T10", prep_src)
+        self.assertNotIn("SchurMm1", prep_src)
         # Ensure gather_forward routes all MR/FLAT !AllowFullCache keys to V2
         self.assertIn("((Schedule::multiRoot || Schedule::flat) && !AllowFullCache)", gf_src)
         self.assertIn("(Policy::isStatic ? Policy::kMathId : KcpV2::kPrepKeyFlex)", gf_src)

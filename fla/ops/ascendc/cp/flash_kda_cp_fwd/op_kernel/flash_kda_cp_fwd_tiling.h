@@ -13,8 +13,7 @@ constexpr uint32_t kFlagSwitchReset = 1U << 17;
 constexpr uint32_t kFlagV2Cache3Zone = 1U << 18;
 // WavePlan bit 19 selects Clean-Sheet V2.1 Rank0 L2 Ring (S=8/16) when waveHeads > workers / 2.
 constexpr uint32_t kFlagV2Rank0Ring = 1U << 19;
-// WavePlan bit 20 selects single-node (N==1, udma_peers==0) 4K 2-Wave Early-Emit MR.
-constexpr uint32_t kFlagMrIntraNode2Wave = 1U << 20;
+// WavePlan bit 20 is reserved (single-node 4K 2-Wave Early-Emit disabled after silicon stop-loss).
 
 struct RuntimeMath {
     GateKind gate;

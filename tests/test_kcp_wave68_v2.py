@@ -25,11 +25,9 @@ int main() {
     static_assert(kFlagSwitchReset == (1U << 17));
     static_assert(kFlagV2Cache3Zone == (1U << 18));
     static_assert(kFlagV2Rank0Ring == (1U << 19));
-    static_assert(kFlagMrIntraNode2Wave == (1U << 20));
     static_assert((kFlagV2Cache3Zone & kFlagSwitchReset) == 0U);
     static_assert((kFlagV2Rank0Ring & kFlagSwitchReset) == 0U);
     static_assert((kFlagV2Cache3Zone & kFlagV2Rank0Ring) == 0U);
-    static_assert((kFlagMrIntraNode2Wave & (kFlagSwitchReset | kFlagV2Cache3Zone | kFlagV2Rank0Ring)) == 0U);
     static_assert(kFullMrMb == 5120U);
     static_assert(kSavedMrMb == 768U);
     // H=64/128 T=32K & H=64 T=64K V2.1 3-Zone + 16 MiB mix reserve MUST fit inside 5120 MiB (CP4..CP64)
@@ -286,9 +284,11 @@ class Wave68PhaseB1Tests(unittest.TestCase):
         self.assertIn("RunFwdTileVColSplitStep<true>", bridge)
         self.assertIn("(heads * 2U > workers)", cb)
         self.assertIn("kFullMrMb = 5120", cb)
-        # 4K 2-Wave Early-Emit disabled after empirical silicon A/B (+8.76% regression on H=64 4K) -> CP16/CP32 safe
+        # 4K 2-Wave Early-Emit permanently removed after empirical silicon A/B (+8.76% regression on H=64 4K) -> CP16/CP32 safe
+        tiling_h = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/flash_kda_cp_fwd_tiling.h").read_text(encoding="utf-8")
         self.assertNotIn("RunMultiRootIntraNode2Wave", mr)
-        self.assertNotIn("td->wavePlan |= kFlagMrIntraNode2Wave", tiling)
+        self.assertNotIn("kFlagMrIntraNode2Wave", tiling_h)
+        self.assertNotIn("td->wavePlan |= (1U << 20)", tiling)
 
 if __name__ == "__main__":
     unittest.main()

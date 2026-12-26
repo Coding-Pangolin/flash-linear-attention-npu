@@ -8,6 +8,17 @@
 
 namespace KcpShmem {
 
+// L1 Multi-Card Comm Optimization Switches (all default ON; individually ablatable via -D...=0).
+#ifndef KCP_L1_OPT1_STAGEB_FOLD
+#define KCP_L1_OPT1_STAGEB_FOLD 1
+#endif
+#ifndef KCP_L1_OPT2_MTE_BCAST
+#define KCP_L1_OPT2_MTE_BCAST 1
+#endif
+#ifndef KCP_L1_OPT4_UDMA_MQP_BATCH
+#define KCP_L1_OPT4_UDMA_MQP_BATCH 1
+#endif
+
 constexpr uint32_t kScanFlagMultiRootTree = (1U << 16);
 constexpr uint32_t kScanFlagStageBRadix4 = (1U << 17);
 constexpr uint32_t kScanFlagMultiRoot2Wave = (1U << 18);
@@ -356,6 +367,170 @@ __aicore__ inline void MultiRootComposeStripe(
         }
     }
     MultiRootAivToCubeBarrier<Cube>(compute);
+}
+
+// L1-Opt 1: Stage B fold helper eliminating dead M-matrix GEMMs on EOnly-seeded Radix-4 nodes
+// (CP64 node 2 & node 3) and collapsing CP64 node 3 from 3 -> 2 sequential MIX barriers via
+// Beat-1 parallel (E_0 o S_1 -> hNodeInWork) || (S_2 o S_3 -> pingSlots[workPing]),
+// Beat-2 (hNodeInWork o pingSlots[workPing] -> pingSlots[workPing ^ 1]).
+// Buffer safety: hNodeInWork = Slot(sendSlot) + K * myStripe * kState (myStripe * kState bytes) is
+// disjoint from LocalSend, stageBRecvBase, and pingSlots[0..1], and dead until Step 3 Finalize.
+template<bool Cube, class Compute>
+__aicore__ inline void MultiRootStageBFoldReceived(
+    const GatherForward& p, Compute& work, uint32_t worker, uint32_t lane, bool compute,
+    GM_ADDR stageBRecvBase, uint64_t entryStride, uint32_t slotBase, uint32_t recvCnt,
+    const uint32_t* recvKindArr, GM_ADDR pingSlots[2], [[maybe_unused]] GM_ADDR hNodeInWork, uint32_t myStripe,
+    uint32_t& nodeKind, GM_ADDR& curNodeBase, bool& curNodeBypass, uint32_t& workPing)
+{
+    if (nodeKind == kScanPayloadEOnly || nodeKind == kScanPayloadEmptyReset) {
+        return;
+    }
+#if KCP_L1_OPT1_STAGEB_FOLD
+    // Fast-path A (Dense CP64 Radix-4 node 3): recvCnt==3 with slot[2]==EOnly, slot[1]==Full, slot[0]==Full.
+    if (recvCnt == 3U &&
+        recvKindArr[slotBase + 2U] == kScanPayloadEOnly &&
+        recvKindArr[slotBase + 1U] == kScanPayloadFull &&
+        recvKindArr[slotBase + 0U] == kScanPayloadFull) {
+        GM_ADDR slot2Base = stageBRecvBase + uint64_t{slotBase + 2U} * entryStride;
+        GM_ADDR slot1Base = stageBRecvBase + uint64_t{slotBase + 1U} * entryStride;
+        GM_ADDR slot0Base = stageBRecvBase + uint64_t{slotBase + 0U} * entryStride;
+        GM_ADDR rDst = pingSlots[workPing];
+        GM_ADDR finalDst = pingSlots[workPing ^ 1U];
+        if (compute) {
+            if (3U * myStripe <= p.workers) {
+                const uint32_t totalTasks = 3U * myStripe;
+                for (uint32_t t = worker; t < totalTasks; t += p.workers) {
+                    if (t < myStripe) {
+                        const uint32_t lh = t;
+                        work.ApplyAffine3State(
+                            slot2Base + uint64_t{lh} * kState,
+                            slot1Base + uint64_t{lh} * kSummary,
+                            hNodeInWork + uint64_t{lh} * kState,
+                            static_cast<uint16_t>(kMrDim), true, true, true, false);
+                    } else {
+                        const uint32_t rt = t - myStripe;
+                        const uint32_t lh = rt >> 1U;
+                        const bool isM = ((rt & 1U) != 0U);
+                        GM_ADDR lA = slot0Base + uint64_t{lh} * kSummary;
+                        GM_ADDR rA = curNodeBase + uint64_t{lh} * kSummary;
+                        GM_ADDR dA = rDst + uint64_t{lh} * kSummary;
+                        if (isM) {
+                            work.ComposeMOnly3State(lA, rA, dA, true, curNodeBypass, true);
+                        } else {
+                            work.ApplyAffine3State(lA, rA, dA, static_cast<uint16_t>(2U * kMrDim),
+                                                   false, true, curNodeBypass, true);
+                        }
+                    }
+                }
+            } else {
+                const uint32_t totalTasks = 2U * myStripe;
+                for (uint32_t t = worker; t < totalTasks; t += p.workers) {
+                    if (t < myStripe) {
+                        const uint32_t lh = t;
+                        work.ApplyAffine3State(
+                            slot2Base + uint64_t{lh} * kState,
+                            slot1Base + uint64_t{lh} * kSummary,
+                            hNodeInWork + uint64_t{lh} * kState,
+                            static_cast<uint16_t>(kMrDim), true, true, true, false);
+                    } else {
+                        const uint32_t lh = t - myStripe;
+                        work.ComposeFull3State(
+                            slot0Base + uint64_t{lh} * kSummary,
+                            curNodeBase + uint64_t{lh} * kSummary,
+                            rDst + uint64_t{lh} * kSummary,
+                            true, curNodeBypass, true);
+                    }
+                }
+            }
+        }
+        MultiRootAivToCubeBarrier<Cube>(compute);
+        if (compute) {
+            for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
+                work.ApplyAffine3State(
+                    hNodeInWork + uint64_t{lh} * kState,
+                    rDst + uint64_t{lh} * kSummary,
+                    finalDst + uint64_t{lh} * kState,
+                    static_cast<uint16_t>(kMrDim), true, false, true, true);
+            }
+        }
+        MultiRootAivToCubeBarrier<Cube>(compute);
+        nodeKind = kScanPayloadEOnly;
+        curNodeBase = finalDst;
+        curNodeBypass = true;
+        workPing = (finalDst == pingSlots[0]) ? 1U : 0U;
+        return;
+    }
+    // Fast-path B (Dense CP64 Radix-4 node 2 & Packed EOnly-seeded nodes):
+    // Find newest (smallest index) EOnly/EmptyReset slot; if eIdx >= 1 and EOnly, fold left-to-right
+    // using {hNodeInWork, pingSlots[workPing]} (neither aliases curNodeBase!), zero dead M GEMMs.
+    if (recvCnt >= 2U) {
+        uint32_t eIdx = recvCnt;
+        for (uint32_t s = 0U; s < recvCnt; ++s) {
+            const uint32_t k = recvKindArr[slotBase + s];
+            if (k == kScanPayloadEOnly || k == kScanPayloadEmptyReset) {
+                eIdx = s;
+                break;
+            }
+        }
+        if (eIdx >= 1U && eIdx < recvCnt && recvKindArr[slotBase + eIdx] == kScanPayloadEOnly) {
+            GM_ADDR accBase = stageBRecvBase + uint64_t{slotBase + eIdx} * entryStride;
+            bool accBypass = true;
+            GM_ADDR freePing = pingSlots[workPing];
+            bool writeToHWork = ((eIdx & 1U) != 0U);
+            for (uint32_t step = eIdx; step > 0U; --step) {
+                const uint32_t s = step - 1U;
+                GM_ADDR rhsBase = stageBRecvBase + uint64_t{slotBase + s} * entryStride;
+                GM_ADDR dstBuf = writeToHWork ? hNodeInWork : freePing;
+                const bool dstBypass = !writeToHWork;
+                if (compute) {
+                    for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
+                        work.ApplyAffine3State(
+                            accBase + uint64_t{lh} * kState,
+                            rhsBase + uint64_t{lh} * kSummary,
+                            dstBuf + uint64_t{lh} * kState,
+                            static_cast<uint16_t>(kMrDim), true, accBypass, true, dstBypass);
+                    }
+                }
+                MultiRootAivToCubeBarrier<Cube>(compute);
+                accBase = dstBuf;
+                accBypass = dstBypass;
+                writeToHWork = !writeToHWork;
+            }
+            // By parity of writeToHWork, accBase == hNodeInWork (accBypass == false) -> write final result into freePing.
+            if (compute) {
+                for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
+                    work.ApplyAffine3State(
+                        accBase + uint64_t{lh} * kState,
+                        curNodeBase + uint64_t{lh} * kSummary,
+                        freePing + uint64_t{lh} * kState,
+                        static_cast<uint16_t>(kMrDim), true, accBypass, curNodeBypass, true);
+                }
+            }
+            MultiRootAivToCubeBarrier<Cube>(compute);
+            nodeKind = kScanPayloadEOnly;
+            curNodeBase = freePing;
+            curNodeBypass = true;
+            workPing ^= 1U;
+            return;
+        }
+    }
+#endif
+    // Default right-to-left fold into Pure-Bypass pingSlots[workPing] (all-Full, recvCnt==1, or EmptyReset).
+    for (uint32_t j = 0U; j < recvCnt; ++j) {
+        if (nodeKind == kScanPayloadEOnly || nodeKind == kScanPayloadEmptyReset) {
+            break;
+        }
+        GM_ADDR lhsBase = stageBRecvBase + uint64_t{slotBase + j} * entryStride;
+        const uint32_t lhsKind = recvKindArr[slotBase + j];
+        GM_ADDR dstW = pingSlots[workPing];
+        workPing ^= 1U;
+        MultiRootComposeStripe<Cube>(
+            p, work, worker, lane, compute, lhsBase, lhsKind, curNodeBase, nodeKind,
+            dstW, myStripe, true, curNodeBypass, true);
+        nodeKind = Compose3StateKind(lhsKind, nodeKind);
+        curNodeBase = dstW;
+        curNodeBypass = true;
+    }
 }
 
 // Local kBits-round Work-Efficient Sklansky prefix + Occupancy-Aware Fused FullxFull (0 comm).
@@ -1062,40 +1237,53 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                     }
                 }
                 if (anyMte) {
-                    if (compute && sendOk && sendBytes > 0ULL) {
-                        GM_ADDR mD[4]; GM_ADDR mS[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
-                        uint32_t mC = 0U;
-                        for (uint32_t j = 1U; j <= fanout; ++j) {
-                            if (nodeRank + j < N) {
-                                const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * K]);
-                                if (IsMtePeer(tPe)) {
-                                    mD[mC] = stageBRecvW[w] + uint64_t{j - 1U} * entryStride;
-                                    mS[mC] = nodeBaseAddrW[w];
-                                    mB[mC] = sendBytes;
-                                    mP[mC] = tPe;
-                                    mBy[mC] = 1U;
-                                    ++mC;
-                                }
+                    GM_ADDR mD[4]; GM_ADDR mS[4]; GM_ADDR mRdy[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
+                    uint32_t mC = 0U;
+                    for (uint32_t j = 1U; j <= fanout; ++j) {
+                        if (nodeRank + j < N) {
+                            const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * K]);
+                            if (IsMtePeer(tPe)) {
+                                mD[mC] = stageBRecvW[w] + uint64_t{j - 1U} * entryStride;
+                                mS[mC] = nodeBaseAddrW[w];
+                                mRdy[mC] = p.arena + p.window.ready + uint64_t{stageBRdyBaseW[w] + j - 1U} * kLine;
+                                mB[mC] = sendBytes;
+                                mP[mC] = tPe;
+                                mBy[mC] = 1U;
+                                ++mC;
                             }
                         }
-                        if (mC > 0U) {
+                    }
+                    if (compute && sendOk && sendBytes > 0ULL && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                        if (mC >= 2U) {
+                            PutBroadcastMtePipelined(mD, nodeBaseAddrW[w], sendBytes, mP, mC, true,
+                                                     worker, p.workers, lane);
+                        } else {
                             PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
                         }
+#else
+                        PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+#endif
                     }
                     SyncAll<true>();
-                    if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
-                        for (uint32_t j = 1U; j <= fanout; ++j) {
-                            if (nodeRank + j < N) {
-                                const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * K]);
-                                if (IsMtePeer(tPe)) {
-                                    Publish(p.arena + p.window.ready + uint64_t{stageBRdyBaseW[w] + j - 1U} * kLine,
-                                            p.arena + p.window.staging, waveEpochW[w], tPe, nodeKindW[w]);
-                                }
-                            }
+                    if (worker == p.controlWorker && lane == 0 && healthy && sendOk && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                        PublishMtePeersBatch(mRdy, mP, mC, waveEpochW[w], nodeKindW[w]);
+#else
+                        for (uint32_t i = 0U; i < mC; ++i) {
+                            Publish(mRdy[i], p.arena + p.window.staging, waveEpochW[w], mP[i], nodeKindW[w]);
                         }
+#endif
                     }
                 }
-                // Non-MTE (UDMA QP=1) 1-WQE async launch: ALL 1..3 WR fire back-to-back without waiting!
+                // Non-MTE (UDMA QP=1 1-WQE async, or L1-Opt 4 batched Multi-QP UDMA with 1 SyncAll!)
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                GM_ADDR mqpDst[4];
+                GM_ADDR mqpRdy[4];
+                uint32_t mqpPeers[4];
+                uint32_t mqpCnt = 0U;
+#endif
+                const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                 for (uint32_t j = 1U; j <= fanout; ++j) {
                     if (nodeRank + j >= N) {
                         continue;
@@ -1106,13 +1294,19 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                     }
                     GM_ADDR dstSlot = stageBRecvW[w] + uint64_t{j - 1U} * entryStride;
                     GM_ADDR rdyAddr = p.arena + p.window.ready + uint64_t{stageBRdyBaseW[w] + j - 1U} * kLine;
-                    if (IsUdmaPeer(tPe) && sendBytes > 0ULL && UdmaQpCount(p.workers * 2U) == 1U) {
+                    if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps == 1U) {
                         anyDeferUdma = true;
                         if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
                             UdmaQpPutSignalNbi(dstSlot, nodeBaseAddrW[w], static_cast<uint32_t>(sendBytes),
                                                rdyAddr, waveEpochW[w], nodeKindW[w], tPe, 0U);
                             MultiRootAddDeferUdmaPeer(deferUdmaPeers, deferUdmaCnt, tPe);
                         }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                    } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
+                        mqpDst[mqpCnt] = dstSlot;
+                        mqpRdy[mqpCnt] = rdyAddr;
+                        mqpPeers[mqpCnt++] = tPe;
+#endif
                     } else {
                         PutRangeNonMteAndPublish(
                             dstSlot, nodeBaseAddrW[w], sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -1120,6 +1314,14 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                             compute, sendOk, healthy);
                     }
                 }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                if (mqpCnt > 0U) {
+                    PutBatchUdmaParallelAndPublish(
+                        mqpDst, nodeBaseAddrW[w], sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
+                        mqpCnt, waveEpochW[w], nodeKindW[w], worker, lane, p.workers, p.controlWorker,
+                        compute, sendOk, healthy);
+                }
+#endif
             }
         }
 #endif
@@ -1171,39 +1373,88 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                         const uint64_t sendBytes = (curNodeKind == kScanPayloadEmptyReset)
                             ? 0ULL
                             : (uint64_t{myStripe} * ((curNodeKind == kScanPayloadFull) ? kSummary : kState));
+                        bool anyMte = false;
+                        for (uint32_t j = 1U; j <= rf; ++j) {
+                            if (nodeRank + j * stride < N &&
+                                IsMtePeer(static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]))) {
+                                anyMte = true;
+                            }
+                        }
+                        if (anyMte) {
+                            GM_ADDR mD[4]; GM_ADDR mS[4]; GM_ADDR mRdy[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
+                            uint32_t mC = 0U;
+                            for (uint32_t j = 1U; j <= rf; ++j) {
+                                if (nodeRank + j * stride < N) {
+                                    const uint32_t bSlot = slotBase + j - 1U;
+                                    const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
+                                    if (IsMtePeer(tPe)) {
+                                        mD[mC] = stageBRecvW[w] + uint64_t{bSlot} * entryStride;
+                                        mS[mC] = curNodeBase;
+                                        mRdy[mC] = p.arena + p.window.ready + uint64_t{stageBRdyBaseW[w] + bSlot} * kLine;
+                                        mB[mC] = sendBytes;
+                                        mP[mC] = tPe;
+                                        mBy[mC] = curNodeBypass ? 1U : 0U;
+                                        ++mC;
+                                    }
+                                }
+                            }
+                            if (compute && sendOk && sendBytes > 0ULL && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                                if (mC >= 2U) {
+                                    PutBroadcastMtePipelined(mD, curNodeBase, sendBytes, mP, mC, curNodeBypass,
+                                                             worker, p.workers, lane);
+                                } else {
+                                    PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+                                }
+#else
+                                PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+#endif
+                            }
+                            SyncAll<true>();
+                            if (worker == p.controlWorker && lane == 0 && healthy && sendOk && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                                PublishMtePeersBatch(mRdy, mP, mC, waveEpochW[w], curNodeKind);
+#else
+                                for (uint32_t i = 0U; i < mC; ++i) {
+                                    Publish(mRdy[i], p.arena + p.window.staging, waveEpochW[w], mP[i], curNodeKind);
+                                }
+#endif
+                            }
+                        }
                         uint32_t rdUdmaPeers[4];
                         uint32_t rdUdmaCnt = 0U;
                         bool anyRdUdma = false;
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                        GM_ADDR mqpDst[4];
+                        GM_ADDR mqpRdy[4];
+                        uint32_t mqpPeers[4];
+                        uint32_t mqpCnt = 0U;
+#endif
+                        const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                         for (uint32_t j = 1U; j <= rf; ++j) {
                             if (nodeRank + j * stride >= N) {
                                 continue;
                             }
                             const uint32_t bSlot = slotBase + j - 1U;
                             const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
+                            if (IsMtePeer(tPe)) {
+                                continue;
+                            }
                             GM_ADDR dstSlot = stageBRecvW[w] + uint64_t{bSlot} * entryStride;
                             GM_ADDR rdyAddr = p.arena + p.window.ready + uint64_t{stageBRdyBaseW[w] + bSlot} * kLine;
-                            if (IsMtePeer(tPe)) {
-                                if (compute && sendOk && sendBytes > 0ULL) {
-                                    if (curNodeBypass) {
-                                        PutSliceRangeMteNoBarrier<true>(
-                                            dstSlot, curNodeBase, sendBytes, worker, p.workers, lane, tPe);
-                                    } else {
-                                        PutSliceRangeMteNoBarrier<false>(
-                                            dstSlot, curNodeBase, sendBytes, worker, p.workers, lane, tPe);
-                                    }
-                                    PipeBarrier<PIPE_MTE3>();
-                                }
-                                SyncAll<true>();
-                                if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
-                                    Publish(rdyAddr, p.arena + p.window.staging, waveEpochW[w], tPe, curNodeKind);
-                                }
-                            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && UdmaQpCount(p.workers * 2U) == 1U) {
+                            if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps == 1U) {
                                 anyRdUdma = true;
                                 if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
                                     UdmaQpPutSignalNbi(dstSlot, curNodeBase, static_cast<uint32_t>(sendBytes),
                                                        rdyAddr, waveEpochW[w], curNodeKind, tPe, 0U);
                                     rdUdmaPeers[rdUdmaCnt++] = tPe;
                                 }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
+                                mqpDst[mqpCnt] = dstSlot;
+                                mqpRdy[mqpCnt] = rdyAddr;
+                                mqpPeers[mqpCnt++] = tPe;
+#endif
                             } else {
                                 PutRangeNonMteAndPublish(
                                     dstSlot, curNodeBase, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -1211,6 +1462,14 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                                     compute, sendOk, healthy);
                             }
                         }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                        if (mqpCnt > 0U) {
+                            PutBatchUdmaParallelAndPublish(
+                                mqpDst, curNodeBase, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
+                                mqpCnt, waveEpochW[w], curNodeKind, worker, lane, p.workers, p.controlWorker,
+                                compute, sendOk, healthy);
+                        }
+#endif
                         if (anyRdUdma) {
                             if (worker == p.controlWorker && lane == 0) {
                                 for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -1297,22 +1556,10 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                         }
                     }
 #endif
-                    // P0-09 + P0-11 FIX: Right-to-left fold into Pure-Bypass pingSlots[workPing]
-                    for (uint32_t j = 0U; j < recvCnt; ++j) {
-                        if (curNodeKind == kScanPayloadEOnly || curNodeKind == kScanPayloadEmptyReset) {
-                            break;
-                        }
-                        GM_ADDR lhsBase = stageBRecvW[w] + uint64_t{slotBase + j} * entryStride;
-                        const uint32_t lhsKind = recvKindW[w][slotBase + j];
-                        GM_ADDR dstW = pingSlots[workPing];
-                        workPing ^= 1U;
-                        MultiRootComposeStripe<Cube>(
-                            p, work, worker, lane, compute, lhsBase, lhsKind, curNodeBase, curNodeKind,
-                            dstW, myStripe, true, curNodeBypass, true);
-                        curNodeKind = Compose3StateKind(lhsKind, curNodeKind);
-                        curNodeBase = dstW;
-                        curNodeBypass = true;
-                    }
+                    MultiRootStageBFoldReceived<Cube>(
+                        p, work, worker, lane, compute, stageBRecvW[w], entryStride, slotBase, recvCnt,
+                        recvKindW[w], pingSlots, hNodeInWork, myStripe,
+                        curNodeKind, curNodeBase, curNodeBypass, workPing);
                 }
                 slotBase += rf;
             }
@@ -1643,36 +1890,70 @@ __aicore__ inline void MultiRootBroadcastBridge(
         }
         if (mC > 0U) {
             if (compute && sendOk && sendBytes > 0ULL) {
+#if KCP_L1_OPT2_MTE_BCAST
+                if (mC >= 2U) {
+                    PutBroadcastMtePipelined(mD, bSrc, sendBytes, mP, mC, true, worker, p.workers, lane);
+                } else {
+                    PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+                }
+#else
                 PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+#endif
             }
             SyncAll<true>();
             if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
+#if KCP_L1_OPT2_MTE_BCAST
+                GM_ADDR mRdy[4] = {rdyAddr, rdyAddr, rdyAddr, rdyAddr};
+                PublishMtePeersBatch(mRdy, mP, mC, waveEpoch, bKind);
+#else
                 for (uint32_t i = 0U; i < mC; ++i) {
                     Publish(rdyAddr, p.arena + p.window.staging, waveEpoch, mP[i], bKind);
                 }
+#endif
             }
         }
         uint32_t rdUdmaPeers[4];
         uint32_t rdUdmaCnt = 0U;
         bool anyRdUdma = false;
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+        GM_ADDR mqpDst[4];
+        GM_ADDR mqpRdy[4];
+        uint32_t mqpPeers[4];
+        uint32_t mqpCnt = 0U;
+#endif
+        const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
         for (uint32_t j = 1U; j <= rf; ++j) {
             const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
             if (IsMtePeer(tPe)) {
                 continue;
             }
-            if (IsUdmaPeer(tPe) && sendBytes > 0ULL && UdmaQpCount(p.workers * 2U) == 1U) {
+            if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps == 1U) {
                 anyRdUdma = true;
                 if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
                     UdmaQpPutSignalNbi(bSrc, bSrc, static_cast<uint32_t>(sendBytes),
                                        rdyAddr, waveEpoch, bKind, tPe, 0U);
                     rdUdmaPeers[rdUdmaCnt++] = tPe;
                 }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
+                mqpDst[mqpCnt] = bSrc;
+                mqpRdy[mqpCnt] = rdyAddr;
+                mqpPeers[mqpCnt++] = tPe;
+#endif
             } else {
                 PutRangeNonMteAndPublish(
                     bSrc, bSrc, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
                     waveEpoch, bKind, worker, lane, p.workers, p.controlWorker, compute, sendOk, healthy);
             }
         }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+        if (mqpCnt > 0U) {
+            PutBatchUdmaParallelAndPublish(
+                mqpDst, bSrc, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
+                mqpCnt, waveEpoch, bKind, worker, lane, p.workers, p.controlWorker,
+                compute, sendOk, healthy);
+        }
+#endif
         if (anyRdUdma) {
             if (worker == p.controlWorker && lane == 0) {
                 for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -2058,44 +2339,57 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                             }
                         }
                         if (anyMte) {
-                            if (compute && sendOk && sendBytes > 0ULL) {
-                                GM_ADDR mD[4]; GM_ADDR mS[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
-                                uint32_t mC = 0U;
-                                for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
-                                    const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
-                                    if (j * stride < effSpan && nodeRank + j * stride < stageNodes) {
-                                        const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
-                                        if (IsMtePeer(tPe)) {
-                                            mD[mC] = stageBRecvBase + uint64_t{slotBase + j - 1U} * entryStride;
-                                            mS[mC] = curNodeBase;
-                                            mB[mC] = sendBytes;
-                                            mP[mC] = tPe;
-                                            mBy[mC] = curNodeBypass ? 1U : 0U;
-                                            ++mC;
-                                        }
+                            GM_ADDR mD[4]; GM_ADDR mS[4]; GM_ADDR mRdy[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
+                            uint32_t mC = 0U;
+                            for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
+                                const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
+                                if (j * stride < effSpan && nodeRank + j * stride < stageNodes) {
+                                    const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
+                                    if (IsMtePeer(tPe)) {
+                                        mD[mC] = stageBRecvBase + uint64_t{slotBase + j - 1U} * entryStride;
+                                        mS[mC] = curNodeBase;
+                                        mRdy[mC] = p.arena + p.window.ready + uint64_t{stageBRdyBase + slotBase + j - 1U} * kLine;
+                                        mB[mC] = sendBytes;
+                                        mP[mC] = tPe;
+                                        mBy[mC] = curNodeBypass ? 1U : 0U;
+                                        ++mC;
                                     }
-                                }
-                                if (mC > 0U) {
-                                    PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
                                 }
                             }
-                            SyncAll<true>();
-                            if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
-                                for (uint32_t j = 1U; j <= rf; ++j) {
-                                    if (j * stride < effSpan && nodeRank + j * stride < stageNodes) {
-                                        const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
-                                        if (IsMtePeer(tPe)) {
-                                            Publish(p.arena + p.window.ready + uint64_t{stageBRdyBase + slotBase + j - 1U} * kLine,
-                                                    p.arena + p.window.staging, batchEpoch, tPe, nodeKind);
-                                        }
-                                    }
+                            if (compute && sendOk && sendBytes > 0ULL && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                                if (mC >= 2U) {
+                                    PutBroadcastMtePipelined(mD, curNodeBase, sendBytes, mP, mC, curNodeBypass,
+                                                             worker, p.workers, lane);
+                                } else {
+                                    PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
                                 }
+#else
+                                PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+#endif
+                            }
+                            SyncAll<true>();
+                            if (worker == p.controlWorker && lane == 0 && healthy && sendOk && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                                PublishMtePeersBatch(mRdy, mP, mC, batchEpoch, nodeKind);
+#else
+                                for (uint32_t i = 0U; i < mC; ++i) {
+                                    Publish(mRdy[i], p.arena + p.window.staging, batchEpoch, mP[i], nodeKind);
+                                }
+#endif
                             }
                         }
 
                         uint32_t rdUdmaPeers[4];
                         uint32_t rdUdmaCnt = 0U;
                         bool anyRdUdma = false;
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                        GM_ADDR mqpDst[4];
+                        GM_ADDR mqpRdy[4];
+                        uint32_t mqpPeers[4];
+                        uint32_t mqpCnt = 0U;
+#endif
+                        const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                         for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
                             const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
                             if (j * stride >= effSpan || nodeRank + j * stride >= stageNodes) {
@@ -2108,7 +2402,7 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                             }
                             GM_ADDR dstSlot = stageBRecvBase + uint64_t{bSlot} * entryStride;
                             GM_ADDR rdyAddr = p.arena + p.window.ready + uint64_t{stageBRdyBase + bSlot} * kLine;
-                            if (IsUdmaPeer(tPe) && sendBytes > 0ULL && UdmaQpCount(p.workers * 2U) == 1U) {
+                            if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps == 1U) {
                                 if (!canDeferRound) {
                                     anyRdUdma = true;
                                 } else {
@@ -2123,6 +2417,12 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                                         rdUdmaPeers[rdUdmaCnt++] = tPe;
                                     }
                                 }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
+                                mqpDst[mqpCnt] = dstSlot;
+                                mqpRdy[mqpCnt] = rdyAddr;
+                                mqpPeers[mqpCnt++] = tPe;
+#endif
                             } else {
                                 PutRangeNonMteAndPublish(
                                     dstSlot, curNodeBase, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -2130,6 +2430,14 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                                     compute, sendOk, healthy);
                             }
                         }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                        if (mqpCnt > 0U) {
+                            PutBatchUdmaParallelAndPublish(
+                                mqpDst, curNodeBase, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
+                                mqpCnt, batchEpoch, nodeKind, worker, lane, p.workers, p.controlWorker,
+                                compute, sendOk, healthy);
+                        }
+#endif
                         if (!canDeferRound && anyRdUdma) {
                             if (worker == p.controlWorker && lane == 0) {
                                 for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -2200,21 +2508,10 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
 #endif
                 }
                 if (recvCnt > 0U && stride * radix < effSpan && nodeRank + stride * radix < stageNodes && inboundOk) {
-                    for (uint32_t j = 0U; j < recvCnt; ++j) {
-                        if (nodeKind == kScanPayloadEOnly || nodeKind == kScanPayloadEmptyReset) {
-                            break;
-                        }
-                        GM_ADDR lhsBase = stageBRecvBase + uint64_t{slotBase + j} * entryStride;
-                        const uint32_t lhsKind = recvKindArr[slotBase + j];
-                        GM_ADDR dstW = pingSlots[workPing];
-                        workPing ^= 1U;
-                        MultiRootComposeStripe<Cube>(
-                            p, work, worker, lane, compute, lhsBase, lhsKind, curNodeBase, nodeKind,
-                            dstW, myStripe, true, curNodeBypass, true);
-                        nodeKind = Compose3StateKind(lhsKind, nodeKind);
-                        curNodeBase = dstW;
-                        curNodeBypass = true;
-                    }
+                    MultiRootStageBFoldReceived<Cube>(
+                        p, work, worker, lane, compute, stageBRecvBase, entryStride, slotBase, recvCnt,
+                        recvKindArr, pingSlots, hNodeInWork, myStripe,
+                        nodeKind, curNodeBase, curNodeBypass, workPing);
                 }
                 slotBase += rf;
             }
@@ -2678,46 +2975,59 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                         }
                     }
                     if (anyMte) {
-                        if (compute && sendOk && sendBytes > 0ULL) {
-                            GM_ADDR mD[4]; GM_ADDR mS[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
-                            uint32_t mC = 0U;
-                            for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
-                                const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
-                                if (j * stride < effSpan && nodeRank + j * stride < stageNodes) {
-                                    const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
-                                    if (IsMtePeer(tPe)) {
-                                        mD[mC] = stageBRecvBase + uint64_t{slotBase + j - 1U} * entryStride;
-                                        mS[mC] = curNodeBase;
-                                        mB[mC] = sendBytes;
-                                        mP[mC] = tPe;
-                                        mBy[mC] = curNodeBypass ? 1U : 0U;
-                                        ++mC;
-                                    }
+                        GM_ADDR mD[4]; GM_ADDR mS[4]; GM_ADDR mRdy[4]; uint64_t mB[4]; uint32_t mP[4]; uint8_t mBy[4];
+                        uint32_t mC = 0U;
+                        for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
+                            const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
+                            if (j * stride < effSpan && nodeRank + j * stride < stageNodes) {
+                                const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
+                                if (IsMtePeer(tPe)) {
+                                    mD[mC] = stageBRecvBase + uint64_t{slotBase + j - 1U} * entryStride;
+                                    mS[mC] = curNodeBase;
+                                    mRdy[mC] = p.arena + p.window.ready + uint64_t{stageBRdyBase + slotBase + j - 1U} * kLine;
+                                    mB[mC] = sendBytes;
+                                    mP[mC] = tPe;
+                                    mBy[mC] = curNodeBypass ? 1U : 0U;
+                                    ++mC;
                                 }
-                            }
-                            if (mC > 0U) {
-                                PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
                             }
                         }
-                        SyncAll<true>();
-                        if (worker == p.controlWorker && lane == 0 && healthy && sendOk) {
-                            for (uint32_t j = 1U; j <= rf; ++j) {
-                                if (j * stride < effSpan && nodeRank + j * stride < stageNodes) {
-                                    const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
-                                    if (IsMtePeer(tPe)) {
-                                        Publish(p.arena + p.window.ready + uint64_t{stageBRdyBase + slotBase + j - 1U} * kLine,
-                                                p.arena + p.window.staging, waveEpoch, tPe, nodeKind);
-                                    }
-                                }
+                        if (compute && sendOk && sendBytes > 0ULL && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                            if (mC >= 2U) {
+                                PutBroadcastMtePipelined(mD, curNodeBase, sendBytes, mP, mC, curNodeBypass,
+                                                         worker, p.workers, lane);
+                            } else {
+                                PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
                             }
+#else
+                            PutMultiPeerShiftMtePipelined(mD, mS, mB, mP, mBy, mC, worker, p.workers, lane);
+#endif
+                        }
+                        SyncAll<true>();
+                        if (worker == p.controlWorker && lane == 0 && healthy && sendOk && mC > 0U) {
+#if KCP_L1_OPT2_MTE_BCAST
+                            PublishMtePeersBatch(mRdy, mP, mC, waveEpoch, nodeKind);
+#else
+                            for (uint32_t i = 0U; i < mC; ++i) {
+                                Publish(mRdy[i], p.arena + p.window.staging, waveEpoch, mP[i], nodeKind);
+                            }
+#endif
                         }
                     }
 
-                    // Non-MTE (UDMA QP=1): submit 1..3 WR back-to-back on QP=0 per peer, then quiet!
-                    // P0-01 FIX: compute anyRdUdma UNIFORMLY across all AIVs so SyncAll<true>() NEVER diverges!
+                    // Non-MTE (UDMA QP=1 1-WQE async, or L1-Opt 4 batched Multi-QP UDMA with 1 SyncAll!)
+                    // P0-01 FIX: compute anyRdUdma/mqpCnt UNIFORMLY across all AIVs so SyncAll<true>() NEVER diverges!
                     uint32_t rdUdmaPeers[4];
                     uint32_t rdUdmaCnt = 0U;
                     bool anyRdUdma = false;
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                    GM_ADDR mqpDst[4];
+                    GM_ADDR mqpRdy[4];
+                    uint32_t mqpPeers[4];
+                    uint32_t mqpCnt = 0U;
+#endif
+                    const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                     for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
                         const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
                         if (j * stride >= effSpan || nodeRank + j * stride >= stageNodes) {
@@ -2730,7 +3040,7 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                         }
                         GM_ADDR dstSlot = stageBRecvBase + uint64_t{bSlot} * entryStride;
                         GM_ADDR rdyAddr = p.arena + p.window.ready + uint64_t{stageBRdyBase + bSlot} * kLine;
-                        if (IsUdmaPeer(tPe) && sendBytes > 0ULL && UdmaQpCount(p.workers * 2U) == 1U) {
+                        if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps == 1U) {
                             if (!canDeferRound) {
                                 anyRdUdma = true;
                             } else {
@@ -2745,6 +3055,12 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                                     rdUdmaPeers[rdUdmaCnt++] = tPe;
                                 }
                             }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                        } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
+                            mqpDst[mqpCnt] = dstSlot;
+                            mqpRdy[mqpCnt] = rdyAddr;
+                            mqpPeers[mqpCnt++] = tPe;
+#endif
                         } else {
                             PutRangeNonMteAndPublish(
                                 dstSlot, curNodeBase, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -2752,6 +3068,14 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                                 compute, sendOk, healthy);
                         }
                     }
+#if KCP_L1_OPT4_UDMA_MQP_BATCH
+                    if (mqpCnt > 0U) {
+                        PutBatchUdmaParallelAndPublish(
+                            mqpDst, curNodeBase, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
+                            mqpCnt, waveEpoch, nodeKind, worker, lane, p.workers, p.controlWorker,
+                            compute, sendOk, healthy);
+                    }
+#endif
                     if (!canDeferRound && anyRdUdma) {
                         if (worker == p.controlWorker && lane == 0) {
                             for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -2822,22 +3146,10 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
 #endif
             }
             if (recvCnt > 0U && stride * radix < effSpan && nodeRank + stride * radix < stageNodes && inboundOk) {
-                // P0-09 + P0-11 FIX: Right-to-left fold into Pure-Bypass pingSlots[workPing]
-                for (uint32_t j = 0U; j < recvCnt; ++j) {
-                    if (nodeKind == kScanPayloadEOnly || nodeKind == kScanPayloadEmptyReset) {
-                        break;
-                    }
-                    GM_ADDR lhsBase = stageBRecvBase + uint64_t{slotBase + j} * entryStride;
-                    const uint32_t lhsKind = recvKindArr[slotBase + j];
-                    GM_ADDR dstW = pingSlots[workPing];
-                    workPing ^= 1U;
-                    MultiRootComposeStripe<Cube>(
-                        p, work, worker, lane, compute, lhsBase, lhsKind, curNodeBase, nodeKind,
-                        dstW, myStripe, true, curNodeBypass, true);
-                    nodeKind = Compose3StateKind(lhsKind, nodeKind);
-                    curNodeBase = dstW;
-                    curNodeBypass = true;
-                }
+                MultiRootStageBFoldReceived<Cube>(
+                    p, work, worker, lane, compute, stageBRecvBase, entryStride, slotBase, recvCnt,
+                    recvKindArr, pingSlots, hNodeInWork, myStripe,
+                    nodeKind, curNodeBase, curNodeBypass, workPing);
             }
             slotBase += rf;
         }

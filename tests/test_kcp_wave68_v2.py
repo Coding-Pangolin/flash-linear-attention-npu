@@ -30,10 +30,12 @@ int main() {
     static_assert((kFlagV2Rank0Ring & kFlagSwitchReset) == 0U);
     static_assert((kFlagV2Cache3Zone & kFlagV2Rank0Ring) == 0U);
     static_assert((kFlagMrIntraNode2Wave & (kFlagSwitchReset | kFlagV2Cache3Zone | kFlagV2Rank0Ring)) == 0U);
-    static_assert(kFullMrMb == 2560U);
+    static_assert(kFullMrMb == 5120U);
     static_assert(kSavedMrMb == 768U);
-    // H=64, T=32K V2.1 3-Zone + 16 MiB mix reserve MUST fit inside 2560 MiB (CP4/CP8/CP16/CP32)
+    // H=64/128 T=32K & H=64 T=64K V2.1 3-Zone + 16 MiB mix reserve MUST fit inside 5120 MiB (CP4..CP64)
     static_assert((16ULL << 20) + V2Cache3ZoneWorkspaceBytes(64U, 1024U, 32U) <= (uint64_t{kFullMrMb} << 20));
+    static_assert((16ULL << 20) + V2Cache3ZoneWorkspaceBytes(128U, 1024U, 32U) <= (uint64_t{kFullMrMb} << 20));
+    static_assert((16ULL << 20) + V2Cache3ZoneWorkspaceBytes(64U, 2048U, 32U) <= (uint64_t{kFullMrMb} << 20));
     static_assert(kV2PairBytes == KcpV2::kTotalPairBytes);
     static_assert(kV2Rank0RingPairs == KcpV2::kRank0RingMaxPairs);
 
@@ -283,7 +285,7 @@ class Wave68PhaseB1Tests(unittest.TestCase):
         self.assertIn("RunFwdTileVColSplitStep<false>", r0_body)
         self.assertIn("RunFwdTileVColSplitStep<true>", bridge)
         self.assertIn("(heads * 2U > workers)", cb)
-        self.assertIn("kFullMrMb = 2560", cb)
+        self.assertIn("kFullMrMb = 5120", cb)
         # 4K 2-Wave Early-Emit disabled after empirical silicon A/B (+8.76% regression on H=64 4K) -> CP16/CP32 safe
         self.assertNotIn("RunMultiRootIntraNode2Wave", mr)
         self.assertNotIn("td->wavePlan |= kFlagMrIntraNode2Wave", tiling)

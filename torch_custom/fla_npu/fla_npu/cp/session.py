@@ -25,9 +25,9 @@ _STICKY_MR_TOKENS = 64
 _WIRE_SWITCH_RESET = 1 << 7
 MAX_I32 = (1 << 31) - 1
 
-_FULL_MR_MB = 2560
+_FULL_MR_MB = 5120
 _SAVED_MR_MB = 768
-_AUTO_CACHE_MB = 2560
+_AUTO_CACHE_MB = 5120
 
 
 class Config(C.Structure):
@@ -271,7 +271,7 @@ def _cache_capacity(tokens, workers, reserve_bytes, max_total_ws_mb, guarded, *,
     fixed = reserve_bytes + workers * (448 + (32 if guarded else 0)) * 1024
     if not per_head:
         return 0
-    # None is auto. An explicit 2560 MiB still permits a full-width MR.
+    # None is auto. An explicit 5120 MiB still permits a full-width MR.
     if max_total_ws_mb is None:
         fit = max(0, (_AUTO_CACHE_MB << 20) - fixed) // per_head
         if mr_heads and fixed + mr_heads * per_head > _FULL_MR_MB << 20:
@@ -1231,7 +1231,7 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
     A5 defaults to hierarchical_scan with multiroot enabled. engine,
     exchange_mode, multiroot, mr_* and force_fast_scan tune A5 scheduling.
     max_cache_mb accepts 64..8192 MiB. None selects the full-core-first
-    policy with a 2560 MiB ceiling. strict_agree enables strict agreement
+    policy with a 5120 MiB ceiling. strict_agree enables strict agreement
     checks (default False). Schedule options are session-local.
     """
     import torch

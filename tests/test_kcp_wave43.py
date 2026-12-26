@@ -116,7 +116,7 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual((cp.topology_info["transport"], cp._shmem.exchange_mode), (2, 2))
 
     def test_budget_and_invalid_options_rejected_in_first_round(self):
-        self.assertEqual(self.create()._max_cache_mb, 2560)
+        self.assertEqual(self.create()._max_cache_mb, 5120)
         self.assertTrue(self.create()._auto_cache)
         self.assertEqual(self.create(max_cache_mb=768)._max_cache_mb, 768)
         for args in (dict(max_cache_mb=63), dict(max_cache_mb=8193),
@@ -238,7 +238,7 @@ class Window(unittest.TestCase):
         self.submit(128, heads=32)
         self.switches(1)
         self.submit(128, saved=True)
-        self.submit(65536, heads=64, saved=True)
+        self.submit(131072, heads=64, saved=True)
         self.switches(3)
         self.submit(128, saved=True)
         self.switches(4)

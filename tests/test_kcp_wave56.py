@@ -48,8 +48,8 @@ def _gloo_arch_d_rank(rank, url):
                 cp = shmem.FlashKdaCpSession(state, rank, 8, 64, mr_tree=True)
                 # Step 0: MR Normal (T=128, H=64) -> bit7=0
                 # Step 1: MR Normal (T=2048, H=64) -> same stride A-Lite 0 us -> bit7=0
-                # Step 2: MR Range (T=32768, stride changes) -> B2 switch -> bit7=1
-                # Step 3: MR Range (T=32768, same stride) -> steady -> bit7=0
+                # Step 2: MR Range (T=131072, stride changes) -> B2 switch -> bit7=1
+                # Step 3: MR Range (T=131072, same stride) -> steady -> bit7=0
                 # Step 4: MR Normal (T=128, stride changes back) -> B2 switch -> bit7=1
                 # Step 5: Flat (mode=2, T=128) -> B2 switch -> bit7=1
                 # Step 6: Flat (mode=2, T=128) -> steady -> bit7=0
@@ -57,8 +57,8 @@ def _gloo_arch_d_rank(rank, url):
                 seq = [
                     _batch(cp, [0, 8 * 128]),
                     _batch(cp, [0, 8 * 2048]),
-                    _batch(cp, [0, 8 * 65536]),
-                    _batch(cp, [0, 8 * 65536]),
+                    _batch(cp, [0, 8 * 131072]),
+                    _batch(cp, [0, 8 * 131072]),
                     _batch(cp, [0, 8 * 128]),
                     _batch(cp, [0, 8 * 128], mode_override=2),
                     _batch(cp, [0, 8 * 128], mode_override=2),

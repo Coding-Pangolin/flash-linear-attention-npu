@@ -82,8 +82,8 @@ class Wave49(unittest.TestCase):
             mp.spawn(_layouts, args=((Path(tmp) / "store").as_uri(),), nprocs=2)
 
     def test_auto_mr_workers(self):
-        # At T=65536 one head costs 71 MiB. All 64 exceed 2560 MiB,
-        # while one wave fits 2560 MiB. Round down to stripes of K=2,4,8.
+        # At T=131072 one head costs 142 MiB. All 64 exceed 5120 MiB,
+        # while one wave fits 5120 MiB. Round down to stripes of K=2,4,8.
         golden = {22: (22, 20, 16), 24: (24, 24, 24), 32: (32, 32, 32)}
         rows, expected = [], []
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
@@ -94,14 +94,14 @@ class Wave49(unittest.TestCase):
                 for k, width in zip((2, 4, 8), widths):
                     world = max(k, 4)
                     cp = shmem.FlashKdaCpSession(state, 0, world, 64, local_world_size=k, mr_tree=True)
-                    meta = metadata.build_contiguous_metadata([0, 65536 * world], rank=0, world_size=world)
+                    meta = metadata.build_contiguous_metadata([0, 131072 * world], rank=0, world_size=world)
                     batch = NS(session=cp, metadata=meta, exchange_mode=6)
                     wire, _, sig = state.resolve_protocol(
                         64, batch, save_training=False, disable_recompute=False, return_intermediate_states=False,
                         safe_gate=True, lower_bound=-5., use_gate_in_kernel=True,
                         use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
                     self.assertEqual((sig[22], sig[5], (wire >> 20) & 255), (workers, width, width))
-                    rows.append(f"{wire} 64 65536 0 0\n")
+                    rows.append(f"{wire} 64 131072 0 0\n")
                     expected.append(f"{workers} {width}")
         self.assertEqual(native_budgets(rows), expected)
 

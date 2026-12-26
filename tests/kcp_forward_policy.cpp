@@ -57,20 +57,22 @@ static void CheckCacheBudget()
 {
     const auto automatic = ResolveCacheBudget(0, false);
     const auto fixed = (16ULL << 20) + 32 * kTailScratchPerWorkerBytes;
-    assert(automatic.automatic && automatic.limit == (2560ULL << 20));
+    assert(automatic.automatic && automatic.limit == (5120ULL << 20));
     assert(ResolveCacheBudget(0, true).automatic);
-    assert(!ResolveCacheBudget(2560, false).automatic);
+    assert(!ResolveCacheBudget(5120, false).automatic);
     assert(ResolveCacheBudget(1280, false).limit == (1280ULL << 20));
     assert(ResolveCacheBudget(1280, true).limit == (768ULL << 20));
-    for (unsigned t : {4096, 8192, 16384, 32768, 65536, 131072}) {
+    for (unsigned t : {4096, 8192, 16384, 32768, 65536, 131072, 262144}) {
         const auto bytes = PrepareBytesPerHead(t / 32);
         const auto fit = automatic.fitHeads(fixed, bytes, 64, 32, true);
-        assert(fit == (t <= 32768 ? 64 : t <= 65536 ? 32 : 17));
+        assert(fit == (t <= 65536 ? 64 : t <= 131072 ? 32 : 17));
         assert(fixed + fit * bytes <= automatic.limit);
     }
     const auto perHead = PrepareBytesPerHead(1024);
-    assert(automatic.fitHeads(288ULL << 20, perHead, 64, 32, true) == 64);
-    assert(automatic.fitHeads((288ULL << 20) + 1, perHead, 64, 32, true) == 32);
+    assert(automatic.fitHeads(576ULL << 20, perHead, 128, 32, true) == 128);
+    assert(automatic.fitHeads((576ULL << 20) + 1, perHead, 128, 32, true) == 32);
+    assert(automatic.fitHeads(2848ULL << 20, perHead, 64, 32, true) == 64);
+    assert(automatic.fitHeads((2848ULL << 20) + 1, perHead, 64, 32, true) == 32);
     assert(ScanCacheHeads(128, 32, 35, false, true) == 32);
     assert(ScanCacheHeads(128, 32, 35, false, false) == 0);
     assert(ScanCacheHeads(128, 32, 70, true, false) == 64);

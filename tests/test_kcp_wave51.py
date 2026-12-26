@@ -87,11 +87,11 @@ class Memory(unittest.TestCase):
                     self.assertEqual(native["multiroot"], code == 6)
 
     def test_budget_transitions_and_coexistence(self):
-        plan = self.estimate(t=65536)
+        plan = self.estimate(t=131072)
         self.assertEqual(self.estimate(t=32768)["workspace_bytes_est"], 2302 << 20)
-        self.assertEqual(plan["workspace_bytes_est"], 2560 << 20 if plan["workspace_bytes_est"] == 2560 << 20 else plan["workspace_bytes_est"])
-        self.assertLessEqual(plan["workspace_bytes_est"], 2560 << 20)
-        self.assertGreaterEqual(plan["workspace_bytes_est"], 2302 << 20)
+        self.assertEqual(self.estimate(t=65536)["workspace_bytes_est"], 4574 << 20)
+        self.assertLessEqual(plan["workspace_bytes_est"], 5120 << 20)
+        self.assertGreaterEqual(plan["workspace_bytes_est"], 4574 << 20)
         for cores, k, limit in [(32, 8, None), (22, 2, None), (24, 4, 512)]:
             fixed = (16 << 20) + cores * (448 << 10)
             peak = fixed

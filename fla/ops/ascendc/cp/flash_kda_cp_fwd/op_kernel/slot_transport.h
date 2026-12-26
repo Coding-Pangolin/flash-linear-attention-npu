@@ -750,6 +750,123 @@ __aicore__ inline void PutMultiPeerShiftMtePipelined(
     PipeBarrier<PIPE_MTE3>();
 }
 
+// L1-Opt 2: Read-once 4-slot UB pipelined MTE broadcast to count (2..4) peers sharing identical srcAddr.
+// Eliminates count-x redundant local HBM reads and drives full 64-lane contiguous bursts with peer rotation.
+__aicore__ inline void PutBroadcastMtePipelined(
+    GM_ADDR const* dstAddrs, GM_ADDR srcAddr, uint64_t totalBytes,
+    const uint32_t* peerPes, uint32_t count, bool bypassSrc,
+    uint32_t worker, uint32_t workers, uint32_t lane)
+{
+    const uint32_t totalLanes = workers * 2U;
+    const uint32_t myLane = worker * 2U + lane;
+    if (count == 0U || count > 4U || totalBytes == 0ULL || myLane >= totalLanes) {
+        return;
+    }
+    constexpr uint64_t kAlign = 256ULL;
+    constexpr uint64_t kSlotBytes = 32768ULL;
+    const uint64_t units = totalBytes / kAlign;
+    const uint64_t uStart = (units * myLane) / totalLanes;
+    const uint64_t uEnd = (units * (myLane + 1U)) / totalLanes;
+    if (uEnd <= uStart) {
+        return;
+    }
+    __gm__ float* remotePtrs[4];
+    for (uint32_t p = 0U; p < count; ++p) {
+        remotePtrs[p] = reinterpret_cast<__gm__ float*>(
+            aclshmem_ptr(dstAddrs[p], static_cast<int32_t>(peerPes[p])));
+    }
+    GlobalTensor<float> srcGm;
+    srcGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(srcAddr));
+    if (bypassSrc) {
+        srcGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+    }
+    SetFlag<HardEvent::MTE3_MTE2>(0);
+    SetFlag<HardEvent::MTE3_MTE2>(1);
+    SetFlag<HardEvent::MTE3_MTE2>(2);
+    SetFlag<HardEvent::MTE3_MTE2>(3);
+    const uint32_t laneRot = myLane % count;
+    uint64_t cur = uStart * kAlign;
+    uint64_t rem = (uEnd - uStart) * kAlign;
+    uint32_t idx = 0U;
+    while (rem > 0ULL) {
+        const uint32_t chunk = rem > kSlotBytes ? static_cast<uint32_t>(kSlotBytes) : static_cast<uint32_t>(rem);
+        const uint32_t elems = chunk / sizeof(float);
+        const uint64_t elemOff = cur / sizeof(float);
+        const uint32_t slot = idx & 3U;
+        LocalTensor<float> buf(TPosition::VECCALC, slot * static_cast<uint32_t>(kSlotBytes), elems);
+        if (slot == 0U) {
+            WaitFlag<HardEvent::MTE3_MTE2>(0);
+            DataCopy(buf, srcGm[elemOff], elems);
+            SetFlag<HardEvent::MTE2_MTE3>(0);
+            WaitFlag<HardEvent::MTE2_MTE3>(0);
+        } else if (slot == 1U) {
+            WaitFlag<HardEvent::MTE3_MTE2>(1);
+            DataCopy(buf, srcGm[elemOff], elems);
+            SetFlag<HardEvent::MTE2_MTE3>(1);
+            WaitFlag<HardEvent::MTE2_MTE3>(1);
+        } else if (slot == 2U) {
+            WaitFlag<HardEvent::MTE3_MTE2>(2);
+            DataCopy(buf, srcGm[elemOff], elems);
+            SetFlag<HardEvent::MTE2_MTE3>(2);
+            WaitFlag<HardEvent::MTE2_MTE3>(2);
+        } else {
+            WaitFlag<HardEvent::MTE3_MTE2>(3);
+            DataCopy(buf, srcGm[elemOff], elems);
+            SetFlag<HardEvent::MTE2_MTE3>(3);
+            WaitFlag<HardEvent::MTE2_MTE3>(3);
+        }
+        for (uint32_t p = 0U; p < count; ++p) {
+            const uint32_t pi = (p + laneRot) % count;
+            GlobalTensor<float> dstGm;
+            dstGm.SetGlobalBuffer(remotePtrs[pi]);
+            dstGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+            DataCopy(dstGm[elemOff], buf, elems);
+        }
+        if (slot == 0U) {
+            SetFlag<HardEvent::MTE3_MTE2>(0);
+        } else if (slot == 1U) {
+            SetFlag<HardEvent::MTE3_MTE2>(1);
+        } else if (slot == 2U) {
+            SetFlag<HardEvent::MTE3_MTE2>(2);
+        } else {
+            SetFlag<HardEvent::MTE3_MTE2>(3);
+        }
+        cur += chunk;
+        rem -= chunk;
+        ++idx;
+    }
+    WaitFlag<HardEvent::MTE3_MTE2>(0);
+    WaitFlag<HardEvent::MTE3_MTE2>(1);
+    WaitFlag<HardEvent::MTE3_MTE2>(2);
+    WaitFlag<HardEvent::MTE3_MTE2>(3);
+    PipeBarrier<PIPE_MTE3>();
+}
+
+// L1-Opt 2: Batched MTE signal publish to count distinct (dstAddr, peerPe) targets with one MTE3_S drain.
+__aicore__ inline void PublishMtePeersBatch(
+    GM_ADDR const* dstAddrs, const uint32_t* peerPes, uint32_t count,
+    uint32_t value, uint32_t payloadPresent)
+{
+    if (count == 0U) {
+        return;
+    }
+    LocalTensor<uint32_t> line(TPosition::VECCALC, 0, kLine / sizeof(uint32_t));
+    Duplicate(line, uint32_t{0}, kLine / sizeof(uint32_t));
+    PipeBarrier<PIPE_ALL>();
+    line.SetValue(0, value);
+    line.SetValue(1, payloadPresent);
+    PipeBarrier<PIPE_ALL>();
+    for (uint32_t i = 0U; i < count; ++i) {
+        GlobalTensor<uint32_t> remote;
+        remote.SetGlobalBuffer(reinterpret_cast<__gm__ uint32_t*>(
+            aclshmem_ptr(dstAddrs[i], static_cast<int32_t>(peerPes[i]))));
+        remote.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
+        DataCopy(remote, line, kLine / sizeof(uint32_t));
+    }
+    SetFlag<HardEvent::MTE3_S>(0);
+    WaitFlag<HardEvent::MTE3_S>(0);
+}
+
 // 1-Hop shifted batched MTE signal publish to dst=(localRank+step)%K, ready[rdyOffset + compactPeer(localRank, dst)].
 __aicore__ inline void PublishMultiPeerShiftMte(
     GM_ADDR readyBase, GM_ADDR staging, uint32_t value, uint32_t payloadKind,
@@ -916,6 +1033,66 @@ __aicore__ inline void PutRangeUdmaParallel(
 #else
     (void)dst; (void)src; (void)totalBytes; (void)peer;
     (void)worker; (void)lane; (void)workers; (void)controlWorker; (void)compute; (void)sendOk;
+#endif
+}
+
+// L1-Opt 4: Multi-peer Multi-QP UDMA batch send + single SyncAll + batched Publish.
+// Submits all count peers' per-QP WQEs non-blocking in parallel, quiets all peers,
+// drains with ONE SyncAll<true>() (replacing 2*count SyncAlls), then publishes signals.
+// All AIVs must enter uniformly with identical count (count <= 4).
+__aicore__ inline void PutBatchUdmaParallelAndPublish(
+    GM_ADDR const* dstAddrs, GM_ADDR srcAddr, uint64_t totalBytes,
+    const uint32_t* peerPes, GM_ADDR const* rdyAddrs, GM_ADDR stagingAddr,
+    uint32_t count, uint32_t epoch, uint32_t payloadKind,
+    uint32_t worker, uint32_t lane, uint32_t workers, uint32_t controlWorker,
+    bool compute, bool sendOk, bool healthy)
+{
+    if (count == 0U) {
+        return;
+    }
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
+    const uint32_t totalLanes = workers * 2U;
+    const uint32_t myLane = UdmaLaneId(worker, lane, controlWorker);
+    uint32_t activeQps = UdmaQpCount(totalLanes);
+    constexpr uint64_t kMinSlice = 4096ULL;
+    const uint64_t maxUsefulQps = (totalBytes + kMinSlice - 1ULL) / kMinSlice;
+    if (maxUsefulQps < activeQps) {
+        activeQps = maxUsefulQps > 0ULL ? static_cast<uint32_t>(maxUsefulQps) : 1U;
+    }
+    if ((compute || worker == controlWorker) && sendOk && totalBytes > 0ULL && myLane < activeQps) {
+        constexpr uint64_t kAlign = 64ULL;
+        const uint64_t units = totalBytes / kAlign;
+        const uint64_t remTail = totalBytes - units * kAlign;
+        const uint64_t uStart = (units * myLane) / activeQps;
+        const uint64_t uEnd = (units * (myLane + 1U)) / activeQps;
+        const uint64_t sliceOff = uStart * kAlign;
+        const uint64_t sliceLen =
+            (uEnd - uStart) * kAlign + (myLane + 1U == activeQps ? remTail : 0ULL);
+        if (sliceLen > 0ULL) {
+            for (uint32_t q = 0U; q < count; ++q) {
+                UdmaQpPutNbi(dstAddrs[q] + sliceOff, srcAddr + sliceOff,
+                             static_cast<uint32_t>(sliceLen), peerPes[q], myLane);
+            }
+            for (uint32_t q = 0U; q < count; ++q) {
+                UdmaQpQuiet(peerPes[q], myLane);
+            }
+        }
+    }
+    SyncAll<true>();
+    if (worker == controlWorker && lane == 0 && healthy && sendOk) {
+        Mark(stagingAddr, epoch, payloadKind);
+        for (uint32_t q = 0U; q < count; ++q) {
+            UdmaQpPutNbi(rdyAddrs[q], stagingAddr, kLine, peerPes[q], 0U);
+        }
+        for (uint32_t q = 0U; q < count; ++q) {
+            UdmaQpQuiet(peerPes[q], 0U);
+        }
+    }
+#else
+    (void)dstAddrs; (void)srcAddr; (void)totalBytes; (void)peerPes; (void)rdyAddrs; (void)stagingAddr;
+    (void)epoch; (void)payloadKind; (void)worker; (void)lane; (void)workers; (void)controlWorker;
+    (void)compute; (void)sendOk; (void)healthy;
+    SyncAll<true>();
 #endif
 }
 

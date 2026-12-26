@@ -64,16 +64,18 @@ class TestWave71TrainRecompute(unittest.TestCase):
         #include <cstdio>
         using namespace KcpShmem;
         int main() {
-            // RECOMPUTE (savedStateMr=false) shares full explicit 2560 MiB with INFER
+            // RECOMPUTE (savedStateMr=false) shares full explicit 5120 MiB with INFER
+            assert(ResolveCacheBudget(5120, false).limit == (5120ULL << 20));
             assert(ResolveCacheBudget(2560, false).limit == (2560ULL << 20));
             assert(ResolveCacheBudget(1280, false).limit == (1280ULL << 20));
             // TRAIN_SAVED / INFER_H (savedStateMr=true) strictly capped at 768 MiB
+            assert(ResolveCacheBudget(5120, true).limit == (768ULL << 20));
             assert(ResolveCacheBudget(2560, true).limit == (768ULL << 20));
             assert(ResolveCacheBudget(1280, true).limit == (768ULL << 20));
             assert(ResolveCacheBudget(512, true).limit == (512ULL << 20));
-            // Automatic mode (0) stays 2560 MiB
-            assert(ResolveCacheBudget(0, false).limit == (2560ULL << 20));
-            assert(ResolveCacheBudget(0, true).limit == (2560ULL << 20));
+            // Automatic mode (0) is 5120 MiB
+            assert(ResolveCacheBudget(0, false).limit == (5120ULL << 20));
+            assert(ResolveCacheBudget(0, true).limit == (5120ULL << 20));
             // Rank0Ring workspace for H=64, W=32 is ~74.75 MiB (vs ~2.33 GiB PrepareCache at 32K!)
             const uint64_t r0 = V2Rank0RingWorkspaceBytes(64U, 32U);
             const uint64_t prep32k = 64ULL * PrepareBytesPerHead(1024U) + 32ULL * kTailScratchPerWorkerBytes;

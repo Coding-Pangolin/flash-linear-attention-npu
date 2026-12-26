@@ -5,9 +5,9 @@
 
 namespace KcpShmem {
 constexpr uint64_t kTailScratchPerWorkerBytes = 448ULL << 10;
-constexpr uint32_t kFullMrMb = 2560;
+constexpr uint32_t kFullMrMb = 5120U;
 constexpr uint32_t kSavedMrMb = 768;
-constexpr uint32_t kAutoCacheMb = 2560;
+constexpr uint32_t kAutoCacheMb = 5120U;
 
 constexpr uint64_t PrepareBytesPerHead(uint32_t chunks)
 {
@@ -30,7 +30,7 @@ struct CacheBudget {
 };
 
 // WirePlan validates explicit limits. Only code zero enables automatic sizing.
-// kSavedMrMb (768 MiB) caps strictly saved-state MR (TRAIN_SAVED / INFER_H); RECOMPUTE shares 2,560 MiB with INFER.
+// kSavedMrMb (768 MiB) caps strictly saved-state MR (TRAIN_SAVED / INFER_H); RECOMPUTE shares 5,120 MiB with INFER.
 constexpr CacheBudget ResolveCacheBudget(uint32_t mb, bool savedStateMr)
 {
     if (!mb) return {uint64_t{kAutoCacheMb} << 20, true};

@@ -39,7 +39,7 @@ def gloo_rank(rank, url):
                                           strict_agree=strict)
                 state.launch = Mock(return_value=(None,) * len(flash.FlashKdaCpFwdResult._fields))
                 cp = shmem.FlashKdaCpSession(state, rank, 8, 64, mr_tree=True)
-                large, tail = batch(cp, [0, 8 * 65536]), batch(cp, [0, 4, 8])
+                large, tail = batch(cp, [0, 8 * 131072]), batch(cp, [0, 4, 8])
                 assert tail.exchange_mode == 2
                 agree.reset_mock()
                 for ctx in (large, tail, batch(cp, [0, 1, 3, 4, 8]), tail, large):
@@ -86,11 +86,11 @@ class Sticky(unittest.TestCase):
             self.assertEqual(submit(flat_tail), 6)
             w.submit(4096)
             w.switches(0)
-            # P0-1: MR Normal (H=64) -> MR Range (width=32 at T=65536) changes entryStride -> 1 B2 inline switch;
+            # P0-1: MR Normal (H=64) -> MR Range (width=32 at T=131072) changes entryStride -> 1 B2 inline switch;
             # sticky short tail stays on MR Range width=32 -> 0 additional switches!
-            w.submit(65536)
+            w.submit(131072)
             self.assertEqual(submit(flat_tail), 7)
-            w.submit(65536)
+            w.submit(131072)
             w.submit(64, mode=2)
             w.switches(1)
             self.assertEqual(w.state._last_window_key[5], 32)
@@ -105,7 +105,7 @@ class Sticky(unittest.TestCase):
         w4 = self.window(4)
         full_tail = batch(w4.cp, [0, 4])
         self.assertEqual(full_tail.exchange_mode, 6)
-        w4.submit(65536)
+        w4.submit(131072)
         self.assertEqual(w4.state._last_window_key[1], 7)
         t = NS(shape=(1, 64, 128), record_stream=lambda _: None)
         w4.state.forward(t, t, t, t, t, None, None, False, full_tail, scale=.1, lower_bound=-5.,

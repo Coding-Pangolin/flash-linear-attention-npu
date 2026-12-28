@@ -423,7 +423,9 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
                 candidates.add(n)
             if v2_common and heads * 2 > workers and ceiling >= v2_fixed:
                 max_stride = (ceiling - v2_fixed) // (width * _V2_PAIR_BYTES)
-                p_plain = max_stride - 1 if (max_stride >= 16 and (max_stride & 7) == 0) else max_stride
+                p_plain = min((end + 1) // 2, max_stride)
+                if p_plain >= 16 and (p_plain & 7) == 0:
+                    p_plain -= 1
                 if p_plain >= 1:
                     n_plain = min(end, p_plain * 2)
                     if n_plain >= start:
@@ -438,7 +440,7 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
         for n in list(candidates):
             p_m8 = ((n + 1) // 2) & ~7
             if p_m8 >= 16:
-                for cand_n in (p_m8 * 2, p_m8 * 2 - 1):
+                for cand_n in (p_m8 * 2, p_m8 * 2 - 1, (p_m8 - 1) * 2):
                     if start <= cand_n <= n:
                         candidates.add(cand_n)
 

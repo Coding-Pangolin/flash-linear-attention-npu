@@ -815,6 +815,17 @@ class Memory(unittest.TestCase):
                          (16 << 20) + shmem._v2_rank0_ring_workspace_bytes(32, 32))
         self.assertEqual(self.estimate(w=8, h=128, t=32768)["workspace_bytes_est"],
                          (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(128, 1024, 32))
+        # G2 [P1-1] multiple-of-8 pair ceiling boundaries (must catch (p_m8 - 1) * 2 V2 peak):
+        for w, h, t, mb, exp_n in (
+            (8, 64, 1024, 128, 30),
+            (8, 48, 1024, 128, 30),
+            (8, 48, 1536, 128, 46),
+            (8, 128, 1024, 256, 30),
+            (2, 64, 1024, 128, 30),
+        ):
+            exp_v2 = (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(h, exp_n, 32)
+            got = self.estimate(w=w, h=h, t=t, max_cache_mb=mb)["workspace_bytes_est"]
+            self.assertEqual(got, exp_v2, f"P1-1 mismatch for {(w, h, t, mb)}")
 
     def test_full_cache_stream_exceeds_ready_waves(self):
         plan = self.estimate(w=2, h=120, t=16384, aic_cores=24, return_intermediate_states=True)

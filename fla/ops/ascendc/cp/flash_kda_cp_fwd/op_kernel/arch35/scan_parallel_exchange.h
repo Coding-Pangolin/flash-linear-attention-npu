@@ -1022,15 +1022,12 @@ __aicore__ inline GM_ADDR RunFastScanForward(
         ranPackedMiddleOut = true;
     }
 
-    // Wave 57-lite (expB): directRelay is disabled, so r0->r2 MUST NOT be skipped.
-    const bool skipR0ToR2 = false;
     const bool skipR0Round0 = (pre == 0U) && tailForwardReady && IsWavePipelinedTailSplit(p);
     bool preComposed01 = false;
     for (uint32_t distance = 1, slot = 0; distance <= limit; distance <<= 1, ++slot) {
         const bool doSend = !packedSeamOverlap && (distance <= post) &&
-            !(skipR0Round0 && distance == 1U) &&
-            !(skipR0ToR2 && pre == 0U && distance == 2U);
-        const bool doRecv = (distance <= pre) && !(skipR0ToR2 && pre == 2U && distance == 2U);
+            !(skipR0Round0 && distance == 1U);
+        const bool doRecv = (distance <= pre);
         // Decouple protocol state transition from compute gating so a dedicated
         // control worker group (worker >= p.workers) stays in lockstep with compute workers.
         const bool protocolCompose = doRecv && (p.segments == 1) && (distance <= post / 2U);

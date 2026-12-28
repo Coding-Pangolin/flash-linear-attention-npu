@@ -42,9 +42,9 @@ constexpr bool V2KeyUsesSum64Em(uint32_t kernelId)
     return V2RouteForKey(kernelId) == V2RouteKind::Sum64Em;
 }
 
-// kSavedMrMb (768 MiB) caps strictly saved-state MR (TRAIN_SAVED / INFER_H);
-// RECOMPUTE shares the full 5,120 MiB workspace budget with INFER.
-// Mirrors `saved_state_mr` / `saved = full or intermediate` in fla_npu/cp/session.py.
+// Automatic saved-state MR (TRAIN_SAVED / INFER_H) uses kSavedMrAutoMb (2,560 MiB) unless
+// overridden by an explicit user max_cache_mb budget; RECOMPUTE shares kFullMrMb (5,120 MiB)
+// with INFER. Mirrors `saved_state_mr` / `saved = full or intermediate` in fla_npu/cp/session.py.
 constexpr bool IsSavedStateMrPolicy(SavePolicy save)
 {
     return (save == SavePolicy::TRAIN_SAVED) || (save == SavePolicy::INFER_H);

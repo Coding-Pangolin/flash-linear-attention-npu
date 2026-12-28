@@ -16,7 +16,9 @@ namespace KcpShmem {
 #define KCP_L1_OPT2_MTE_BCAST 1
 #endif
 #ifndef KCP_L1_OPT4_UDMA_MQP_BATCH
-#define KCP_L1_OPT4_UDMA_MQP_BATCH 1
+// Disabled while shmem_session_common.cpp locks UDMA QP=1U (until SHMEM 1.7.0 sparse-peer
+// multi-QP is available), eliminating 5 unreachable unsanitized codegen sites.
+#define KCP_L1_OPT4_UDMA_MQP_BATCH 0
 #endif
 
 constexpr uint32_t kScanFlagMultiRootTree = (1U << 16);
@@ -1597,36 +1599,46 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                     }
                     if (!hasLater && seedKind == kScanPayloadEOnly) {
                         hNodeInAddr = seedBase;
-                    } else {
+                    } else if (!hasLater) {
                         if (compute) {
 #if defined(__DAV_C310_VEC__)
                             if constexpr (!Cube) {
-                                const uint64_t srcStride = (seedKind == kScanPayloadFull) ? kSummary : kState;
                                 for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
                                     MultiRootCopyEntryE<Cube>(
                                         work, hNodeInWork + uint64_t{lh} * kState,
-                                        seedBase + uint64_t{lh} * srcStride, seedKind, lane, true, false);
+                                        seedBase + uint64_t{lh} * kSummary, kScanPayloadFull, lane, true, false);
                                 }
                             }
 #endif
                         }
                         MultiRootAivToCubeBarrier<Cube>(compute);
+                    } else {
+                        bool firstApply = true;
+                        const uint64_t seedStride = (seedKind == kScanPayloadFull) ? kSummary : kState;
+                        const uint16_t seedRhsStride = (seedKind == kScanPayloadFull)
+                            ? static_cast<uint16_t>(2U * kMrDim)
+                            : static_cast<uint16_t>(kMrDim);
                         for (uint32_t s = startS; s > 0U; --s) {
                             const uint32_t idx = s - 1U;
                             if ((interRecvMask & (1U << idx)) == 0U) {
                                 continue;
                             }
                             GM_ADDR slotBase = stageBRecvW[w] + uint64_t{idx} * entryStride;
+                            GM_ADDR inBase = firstApply ? seedBase : hNodeInWork;
+                            const uint64_t inStride = firstApply ? seedStride : kState;
+                            const uint16_t inRhsStride = firstApply ? seedRhsStride : static_cast<uint16_t>(kMrDim);
+                            const bool inBypass = firstApply;
                             if (compute) {
                                 for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
                                     work.ApplyAffine3State(
-                                        hNodeInWork + uint64_t{lh} * kState,
+                                        inBase + uint64_t{lh} * inStride,
                                         slotBase + uint64_t{lh} * kSummary,
                                         hNodeInWork + uint64_t{lh} * kState,
-                                        static_cast<uint16_t>(kMrDim), true, false, true, false);
+                                        inRhsStride, true, inBypass, true, false);
                                 }
                             }
                             MultiRootAivToCubeBarrier<Cube>(compute);
+                            firstApply = false;
                         }
                     }
                 }
@@ -2564,36 +2576,46 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                     }
                     if (!hasLater && seedKind == kScanPayloadEOnly) {
                         hNodeInAddr = seedBase;
-                    } else {
+                    } else if (!hasLater) {
                         if (compute) {
 #if defined(__DAV_C310_VEC__)
                             if constexpr (!Cube) {
-                                const uint64_t srcStride = (seedKind == kScanPayloadFull) ? kSummary : kState;
                                 for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
                                     MultiRootCopyEntryE<Cube>(
                                         work, hNodeInWork + uint64_t{lh} * kState,
-                                        seedBase + uint64_t{lh} * srcStride, seedKind, lane, true, false);
+                                        seedBase + uint64_t{lh} * kSummary, kScanPayloadFull, lane, true, false);
                                 }
                             }
 #endif
                         }
                         MultiRootAivToCubeBarrier<Cube>(compute);
+                    } else {
+                        bool firstApply = true;
+                        const uint64_t seedStride = (seedKind == kScanPayloadFull) ? kSummary : kState;
+                        const uint16_t seedRhsStride = (seedKind == kScanPayloadFull)
+                            ? static_cast<uint16_t>(2U * kMrDim)
+                            : static_cast<uint16_t>(kMrDim);
                         for (uint32_t s = startS; s > 0U; --s) {
                             const uint32_t idx = s - 1U;
                             if ((interRecvMask & (1U << idx)) == 0U) {
                                 continue;
                             }
                             GM_ADDR slotAddr = stageBRecvBase + uint64_t{idx} * entryStride;
+                            GM_ADDR inBase = firstApply ? seedBase : hNodeInWork;
+                            const uint64_t inStride = firstApply ? seedStride : kState;
+                            const uint16_t inRhsStride = firstApply ? seedRhsStride : static_cast<uint16_t>(kMrDim);
+                            const bool inBypass = firstApply;
                             if (compute) {
                                 for (uint32_t lh = worker; lh < myStripe; lh += p.workers) {
                                     work.ApplyAffine3State(
-                                        hNodeInWork + uint64_t{lh} * kState,
+                                        inBase + uint64_t{lh} * inStride,
                                         slotAddr + uint64_t{lh} * kSummary,
                                         hNodeInWork + uint64_t{lh} * kState,
-                                        static_cast<uint16_t>(kMrDim), true, false, true, false);
+                                        inRhsStride, true, inBypass, true, false);
                                 }
                             }
                             MultiRootAivToCubeBarrier<Cube>(compute);
+                            firstApply = false;
                         }
                     }
                 }

@@ -906,10 +906,10 @@ class TestWave73BudgetAndL1Opt(unittest.TestCase):
         shmem_cpp = _W73_SHMEM_COMMON_CPP.read_text(encoding="utf-8")
         api_h = _W73_SESSION_API_H.read_text(encoding="utf-8")
 
-        # L1-Opt 1 + 2 + 4 active by default
+        # L1-Opt 1 + 2 active by default; L1-Opt 4 disabled under UDMA QP=1U invariant
         self.assertIn("#define KCP_L1_OPT1_STAGEB_FOLD 1", mr)
         self.assertIn("#define KCP_L1_OPT2_MTE_BCAST 1", mr)
-        self.assertIn("#define KCP_L1_OPT4_UDMA_MQP_BATCH 1", mr)
+        self.assertIn("#define KCP_L1_OPT4_UDMA_MQP_BATCH 0", mr)
         self.assertIn("void PutBroadcastMtePipelined(", slot)
         self.assertIn("void PublishMtePeersBatch(", slot)
         self.assertIn("void PutBatchUdmaParallelAndPublish(", slot)

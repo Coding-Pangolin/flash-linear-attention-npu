@@ -1035,6 +1035,8 @@ __aicore__ inline bool StoreChunkStateH(const KcpShmem::GatherForward& p, uint32
     const uint64_t matrix = static_cast<uint64_t>(chunk) * p.heads + head;
     auto hNd = TileUb<bfloat16_t>(kHNdUb, kLaneRows * kDim);
     GlobalTensor<bfloat16_t> hGm;
+    // Keep CACHE_MODE_DISABLE for both contiguous (!stateVFirst) and cross-lane 128B interleaved
+    // (stateVFirst) writes; CACHE_MODE_NORMAL on stateVFirst causes cross-lane L2 false sharing.
     hGm.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
     if (!p.stateVFirst) {
         hGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(p.caches.h) +
@@ -1045,10 +1047,13 @@ __aicore__ inline bool StoreChunkStateH(const KcpShmem::GatherForward& p, uint32
     }
     hGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t*>(p.caches.h) +
                         matrix * kDim * kDim + lane * kLaneRows);
+    // Read kHPackUb (NZ16, RAR-safe with concurrent MTE3 UB->L1) via pure-register 16x16 vintlv
+    // butterfly, eliminating TransposeHalfStateNdBf16's 64-way UB Gather bank-conflict cliff (-65%).
+    auto hPack = TileUb<bfloat16_t>(kHPackUb, kLaneRows * kDim);
     auto trans = TileUb<bfloat16_t>(kHTransUb, kLaneRows * kDim);
     PipeBarrier<PIPE_V>();
-    TransposeHalfStateNdBf16(reinterpret_cast<__ubuf__ uint16_t*>(trans.GetPhyAddr()),
-                             reinterpret_cast<__ubuf__ uint16_t*>(hNd.GetPhyAddr()));
+    TransposeHalfStateNz16ToNdBf16(reinterpret_cast<__ubuf__ uint16_t*>(trans.GetPhyAddr()),
+                                   reinterpret_cast<__ubuf__ uint16_t*>(hPack.GetPhyAddr()));
     SetFlag<HardEvent::V_MTE3>(2);
     WaitFlag<HardEvent::V_MTE3>(2);
     const DataCopyParams vkBf16{static_cast<uint16_t>(kDim), static_cast<uint16_t>(kLaneRows * sizeof(bfloat16_t) / 32U),

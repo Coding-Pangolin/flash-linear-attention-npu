@@ -91,31 +91,60 @@ __aicore__ inline void TransposeHalfStateNdBf16(__ubuf__ uint16_t* dst, __ubuf__
     }
 }
 
+// Vectorized [8 V-stripes][64 K-rows][16 V-cols] BF16 NZ16 -> [128 V-rows, 64 K-cols] BF16 ND.
+// Pure-register 16x16 vintlv butterfly + DATA_BLOCK_COPY: zero Gather, zero UB bank conflict.
+__aicore__ inline void TransposeHalfStateNz16ToNdBf16(__ubuf__ uint16_t* dst, __ubuf__ uint16_t* src)
+{
+    using namespace AscendC::MicroAPI;
+    __VEC_SCOPE__ {
+        MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
+        for (uint16_t vt = 0U; vt < 8U; ++vt) {
+            __ubuf__ uint16_t* stripeBase = src + static_cast<uint32_t>(vt) * (64U * 16U);
+            __ubuf__ uint16_t* dstStripe = dst + static_cast<uint32_t>(vt) * (16U * 64U);
+            for (uint16_t kt = 0U; kt < 4U; ++kt) {
+                RegTensor<uint16_t> r0, r1, u0, u1, w0, w1, x0, x1, cLo, cHi;
+                __ubuf__ uint16_t* tileSrc = stripeBase + static_cast<uint32_t>(kt) * (16U * 16U);
+                DataCopy(r0, tileSrc);
+                DataCopy(r1, tileSrc + 128U);
+                Interleave(u0, u1, r0, r1);
+                Interleave(w0, w1, u0, u1);
+                Interleave(x0, x1, w0, w1);
+                Interleave(cLo, cHi, x0, x1);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(
+                    dstStripe + static_cast<uint32_t>(kt) * 16U, cLo, 4U, all16);
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(
+                    dstStripe + 8U * 64U + static_cast<uint32_t>(kt) * 16U, cHi, 4U, all16);
+            }
+        }
+    }
+}
+
 // Vectorized 8-row strip of BF16 NZ16 [8 stripes][64 keys][16 values] -> [8, 64] (1 KiB scratch).
-// Caller guarantees vStart is a multiple of 8 in [0, 120], so all 8 rows lie in one 16-col stripe.
+// Pure-register 16x16 vintlv butterfly + DATA_BLOCK_COPY: zero Gather, zero UB bank conflict.
 __aicore__ inline void TransposeHalfStateNz16Bf16Rows8(__ubuf__ uint16_t* dst, __ubuf__ uint16_t* src, uint32_t vStart)
 {
     using namespace AscendC::MicroAPI;
     const uint32_t stripe = vStart >> 4U;
-    const uint16_t vInStripe = static_cast<uint16_t>(vStart & 15U);
-    __ubuf__ uint16_t* base = src + stripe * (64U * 16U);
+    const bool hiHalf = (vStart & 8U) != 0U;
+    __ubuf__ uint16_t* stripeBase = src + stripe * (64U * 16U);
     __VEC_SCOPE__ {
         MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
-        RegTensor<int16_t> seq;
-        RegTensor<uint16_t> key, vh, mask63, idx, vals;
-        Arange(seq, static_cast<int16_t>(0));
-        Duplicate(mask63, static_cast<uint16_t>(63), all16);
-        And(key, reinterpret_cast<RegTensor<uint16_t>&>(seq), mask63, all16);
-        ShiftRights(vh, reinterpret_cast<RegTensor<uint16_t>&>(seq), static_cast<int16_t>(6), all16);
-        ShiftLefts(key, key, static_cast<int16_t>(4), all16);
-        Add(idx, key, vh, all16);
-        if (vInStripe != 0U) {
-            Adds(idx, idx, vInStripe, all16);
-        }
-        for (uint16_t dv = 0; dv < 8U; dv += 2U) {
-            Gather(vals, base, idx, all16);
-            DataCopy(dst + static_cast<uint32_t>(dv) * 64U, vals, all16);
-            Adds(idx, idx, static_cast<uint16_t>(2), all16);
+        for (uint16_t kt = 0U; kt < 4U; ++kt) {
+            RegTensor<uint16_t> r0, r1, u0, u1, w0, w1, x0, x1, cLo, cHi;
+            __ubuf__ uint16_t* tileSrc = stripeBase + static_cast<uint32_t>(kt) * (16U * 16U);
+            DataCopy(r0, tileSrc);
+            DataCopy(r1, tileSrc + 128U);
+            Interleave(u0, u1, r0, r1);
+            Interleave(w0, w1, u0, u1);
+            Interleave(x0, x1, w0, w1);
+            Interleave(cLo, cHi, x0, x1);
+            if (hiHalf) {
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(
+                    dst + static_cast<uint32_t>(kt) * 16U, cHi, 4U, all16);
+            } else {
+                DataCopy<uint16_t, DataCopyMode::DATA_BLOCK_COPY>(
+                    dst + static_cast<uint32_t>(kt) * 16U, cLo, 4U, all16);
+            }
         }
     }
 }

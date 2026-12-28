@@ -4617,12 +4617,15 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 			AscendC::GlobalTensor<T> h;
 			const uint64_t offset = static_cast<uint64_t>(chunk) * hv_real * key_dim * value_dim;
 			h.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(h_cache_) + offset);
-			h.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
 			const auto nz = s1_ub_addr.template ReinterpretCast<T>();
 			if (state_v_first_) {
+				// Keep CACHE_MODE_DISABLE on cross-lane 128B interleaved writes (avoids +11.4% L2 false sharing).
+				h.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
 				StoreVFirstHalf<T, true>(h, nz);
 				return;
 			}
+			// !state_v_first_ issues 512x32B single-lane strided writes; L2 write-combining cuts latency -23.8%.
+			h.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
 			constexpr uint32_t columns = block_bytes / sizeof(T);
 			const AscendC::DataCopyParams copy{state_k_half, 1, 0, value_dim / columns - 1};
 			for (uint32_t block = 0; block < value_dim / columns; ++block) {

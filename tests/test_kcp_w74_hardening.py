@@ -288,5 +288,43 @@ class TestWave74RuntimeAndLifecycle(unittest.TestCase):
         self.assertIs(udma_warns[0].category, RuntimeWarning)
 
 
+
+class TestWave74DocHygiene(unittest.TestCase):
+    def test_docs_and_readmes_free_of_stale_v5_24key_allgather_arch22_markers(self):
+        doc_files = [
+            OP_ROOT / "README.md",
+            OP_ROOT / "docs/api.md",
+            OP_ROOT / "docs/design.md",
+            OP_ROOT / "docs/validation.md",
+            OP_ROOT / "docs/code-review.md",
+            ROOT / "examples/cp/README.md",
+        ]
+        stale_patterns = (
+            "ABI v5",
+            "24-Key",
+            "flaKcpForward24KeyAbi",
+            "L0_C >= 128 KiB",
+            "arch22",
+            "AllGather",
+        )
+        for p in doc_files:
+            self.assertTrue(p.is_file(), f"missing doc file: {p}")
+            text = p.read_text(encoding="utf-8")
+            for marker in stale_patterns:
+                self.assertNotIn(marker, text, f"stale marker {marker!r} found in {p.relative_to(ROOT)}")
+
+        api_doc = (OP_ROOT / "docs/api.md").read_text(encoding="utf-8")
+        design_doc = (OP_ROOT / "docs/design.md").read_text(encoding="utf-8")
+        val_doc = (OP_ROOT / "docs/validation.md").read_text(encoding="utf-8")
+        self.assertIn("Host ABI v6", api_doc)
+        self.assertIn("2560 MiB", api_doc)
+        self.assertIn("errcode:11003", api_doc)
+        self.assertIn("GLOO_SOCKET_IFNAME=data0.172", api_doc)
+        self.assertIn("L0_C >= 256 KiB", design_doc)
+        self.assertIn("arch35_v2", design_doc)
+        self.assertIn("444.1M tok/s", val_doc)
+        self.assertIn("177.31.24.1", val_doc)
+
+
 if __name__ == "__main__":
     unittest.main()

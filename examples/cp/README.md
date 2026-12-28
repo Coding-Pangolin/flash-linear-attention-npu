@@ -5,7 +5,7 @@
 ```bash
 GLOO_SOCKET_IFNAME=data0.172 torchrun --standalone --nproc-per-node=2 \
   examples/cp/check_kcp_shmem_batches.py 0 1 \
-  --heads 5 --gather-layout BSND --check-h0
+  --heads 5 --gather-layout BSND
 
 GLOO_SOCKET_IFNAME=data0.172 torchrun --standalone --nproc-per-node=2 \
   examples/cp/check_kcp_shmem_batches.py 0 1 \

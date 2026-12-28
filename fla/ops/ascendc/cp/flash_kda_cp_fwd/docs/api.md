@@ -36,7 +36,7 @@ session = create_flash_kda_cp_session(
 - **Explicit cache budget (`max_cache_mb in [64, 8192]`)**: Honored directly (`limit = max_cache_mb MiB`) for both plain and saved-state MR without silent downward clamping. Create a new session to change the budget.
 - **Topology routing**:
   - Single-node `CP4` and `CP8` dense batches (`multiroot=None`) stay on `MR` (`mode 6`) across `INFER`, `INFER_H`, `RECOMPUTE`, and `TRAIN_SAVED`.
-  - Dense `CP2` routes V2Rank0Ring-eligible non-saved static-math shapes (`H * 2 > workers` and `H % workers == 0`, e.g. `H in {28, 32, 64, 96, 128}`) to `Protocol::Fast` (unlocking `V2Rank0Ring` on Rank 0 and `V2Cache3Zone` on Rank 1), while keeping `Protocol::Stream` for `H=16/48`, `TRAIN_SAVED`/`INFER_H`, dynamic math, or cache-overflow shapes.
+  - Dense `CP2` routes V2Rank0Ring-eligible non-saved static-math shapes (`H * 2 > workers` and `H % workers == 0`) to `Protocol::Fast` for `RECOMPUTE` and long-sequence `<= 2`-wave `INFER` (`T >= 16K`, `H <= 2 * workers`, unlocking `V2Rank0Ring` on Rank 0 + `V2Cache3Zone` on Rank 1), while keeping `Protocol::Stream` for short-`T` `INFER` (`T < 16K`), multi-wave `INFER` (`H > 2 * workers`), `H=16/48`, `TRAIN_SAVED`/`INFER_H`, dynamic math, and cache-overflow shapes.
   - `mr_radix4=None` defaults `True` in confirmed SuperPoD UB domains with `num_nodes >= 4`. `mr_stageb_prune=True` enables Stage B node-span pruning. `mr_2wave`, `mr_dual_chassis_bridge`, `mr_force`, and `force_fast_scan` default to `False`. `mr_dual_chassis_bridge=True` warns only when the topology is not two uniform single-chassis halves.
 
 ### Runtime environment

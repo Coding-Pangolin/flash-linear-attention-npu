@@ -41,9 +41,11 @@ dissemination `barrierA` -> local control reset preserving `completed` -> `barri
 Single-node A5 `CP4` and `CP8` dense batches (`multiroot=None`) stay on `MR`
 (`mode 6`) across `INFER`, `INFER_H`, `RECOMPUTE`, and `TRAIN_SAVED`. Dense `CP2`
 keeps `Protocol::Fast` for V2Rank0Ring-eligible static-math non-saved shapes
-(`H * 2 > workers` and `H % workers == 0`, full cache fit) so Rank 0 enters
+(`H * 2 > workers` and `H % workers == 0`, full cache fit) in `RECOMPUTE` and
+long-`T` `<= 2`-wave `INFER` (`T >= 16K`, `H <= 2 * workers`) so Rank 0 enters
 `V2Rank0Ring` and Rank 1 enters `V2Cache3Zone`, while retaining `Protocol::Stream`
-for `H=16/48`, saved states, dynamic math, and cache-overflow shapes. Sticky MR
+for short-`T` `INFER`, multi-wave `INFER` (`H > 2 * workers`), `H=16/48`, saved
+states, dynamic math, and cache-overflow shapes. Sticky MR
 keeps `T <= 64` single-node `CP4/CP8` inference batches on a live MR window.
 
 Queued KCP submissions capture a session ID and its resolved host poison function

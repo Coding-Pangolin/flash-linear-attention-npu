@@ -862,13 +862,15 @@ class _ShmemState:
                 # Saved inference uses whole, unsplit head waves only. Keep FastScan relay off.
                 can_stream = (save_training or not saved_chunks or
                               (fast_a5 and span_all_ranks and actual_heads % workers == 0))
-                # On dense CP2 (non-saved, static-math, V2Rank0Ring-eligible), keep _FAST so
-                # Rank 0 enters V2Rank0Ring and Rank 1 enters V2Cache3Zone; keep _STREAM for
-                # H=16/48, TRAIN_SAVED/INFER_H, dynamic math, or cache-overflow shapes.
+                # On dense CP2 (non-saved, static-math, V2Rank0Ring-eligible), keep _FAST where
+                # Rank0Ring beats Stream wave-overlap: RECOMPUTE (-26.5%) and long-T <=2-wave INFER
+                # (T>=16K, H<=2*workers, -2.0%..-3.2%). Keep _STREAM for short-T INFER (T<16K),
+                # multi-wave H>2*workers, H=16/48, TRAIN_SAVED/INFER_H, dynamic math, or overflow.
                 cp2_v2_fast = (
                     world == 2 and fast_a5 and span_all_ranks and full_cache_fits
                     and not saved_chunks and not dynamic and not relative_scores
                     and actual_heads * 2 > workers and actual_heads % workers == 0
+                    and (save_training or (tokens >= 16384 and actual_heads <= 2 * workers))
                 )
                 if (can_stream and not cp2_v2_fast and world <= 4 and not self.force_fast and stream_cache_fits and
                         (full_cache_fits or waves <= 4 * (world - 1).bit_length())):

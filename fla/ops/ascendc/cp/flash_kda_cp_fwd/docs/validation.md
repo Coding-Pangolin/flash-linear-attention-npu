@@ -29,16 +29,18 @@
 - **`H=128, T=32K` / `H=64, T=64K`（`INFER` / `RECOMPUTE`）**：自动预算提升至 `5120 MiB` 后免去 2-batch / 4-batch 滚动切换，单批全宽进入 `V2Cache3Zone` / `V2Rank0Ring`；CP4 `H=128 T=32K` packed FLAT 脱离 `cache=0` 悬崖，实测 **`24,772 us -> 10,088 us`（`2.46×` 加速）**。
 - **Stage B 折叠与 MTE 广播（L1-Opt 1 + 2）**：显著压缩多节点 Stage B 通信同步尾延，4/4 fatbin 零溢出通过。
 
-### 2.3 Wave 74 主机策略、预算与运行时加固实硅验收（CP2 / CP4 / CP8 MTE）
+### 2.3 Wave 74 主机策略、预算与运行时加固实硅验收（Ascend 950DT `177.31.23.1` 8/8 空卡对称 ABBA）
 
-1. **单机 CP4 / CP2 Dense 默认路由修复（`[A-3]`）**：
-   - 移除 V2.2 之前遗留的 CP4 Stream 覆写后，默认单机 `CP4`（`multiroot=None`）保持 `MR`（`mode 6`），在 `H=64 T=16K/32K` 上消除 `+32.4%..+34.2%` 的 V1 发送端回退税（`3,324 -> 2,511 us`，`6,221 -> 4,636 us`）。
-   - 默认 `CP2` 对 `V2Rank0Ring` 合格形状（`H in {28, 32, 64, 96, 128}` 非保存态静态数学）直走 `FastScan` 解锁 Rank 0 `V2Rank0Ring` + Rank 1 `V2Cache3Zone`，同时为 `H=16/48` 与 `TRAIN_SAVED`/`INFER_H` 保留 `Stream` 重叠优势。
-2. **`TRAIN_SAVED (Key 15)` / `INFER_H (Key 12)` `2560 MiB` 自动预算与显式上限直通（`[A-4]`）**：
-   - 自动模式对 `H=64 T=16K/32K` 与 `H=128 T=16K` 维持单批全宽，对 `H=128 T=32K` 落入 `bh=32 x 4`（`1,167 MiB` 工作区），消除 W73 的 `+3.33 GiB` HBM 膨胀与 `+7.79%` 延迟回退；显式 `max_cache_mb` 直接生效不再静默截断。
-3. **同进程 `mte -> mte-udma` `errcode:11003` 防护与实卡示例验收（`[A-6]` / `[A-9]`）**：
-   - 同进程切换 transport 在 `kcp_host_create()` 阶段快速返回清晰异常且不污染 ACL 上下文，随后在同一进程重建原 transport 会话与前向仍 100% 通过。
-   - `examples/cp/check_kcp_shmem_batches.py` 默认 `hierarchical_scan` 实卡直接通过 FP64 对照。
+1. **单机 CP4 / CP2 Dense 默认路由修复（`[A-3]`，vs `3aed4a4` 对称 ABBA，全员 `det = 0.0`）**：
+   - **CP4 默认 `multiroot=None -> MR (mode 6)`（19/19 零回退）**：`RECOMPUTE H=64 16K` **`4,264.5 -> 2,677.8 us`（`-37.21%`）**；`INFER H=64 32K` **`6,170.9 -> 4,639.3 us`（`-24.82%`）**；`INFER H=64 16K` **`3,282.7 -> 2,503.7 us`（`-23.73%`）**；`INFER H=48 16K/4K/2K` **`-22.34% / -19.33% / -17.22%`**；`INFER H=128 16K/32K` **`-10.82% / -10.25%`**；`TRAIN_SAVED H=64 16K` **`-9.33%`**；`H=16/32`（`2K/4K/16K`）零回退（`-5.97% .. +0.69%`）。
+   - **CP2 实硅标定路由（`RECOMPUTE` 与 `T>=16K, H<=2W` 走 `FastScan`，短序列/多波/保存态保留 `Stream`）**：`RECOMPUTE H=64 16K` **`3,381.9 -> 2,484.5 us`（`-26.54%`）**；`INFER H=32/64 16K` **`-3.20% / -2.02%`**；短序列 `T=2K/4K`、多波 `H=128`、`H=16/48` 与 `TRAIN_SAVED` 保留 `Stream` 零回退。
+2. **`TRAIN_SAVED (Key 15)` `2560 MiB` 自动预算与显式上限直通（`[A-4]`，CP4 & CP8 对称 ABBA）**：
+   - **`k15_H128_32K_auto`**：CP4 **`21,352.3 -> 19,695.9 us`（`-7.76%`）**、CP8 **`21,371.3 -> 19,737.7 us`（`-7.64%`）**，接收卡工作区 **`4,575 -> 1,167 MiB`**（`bh=32 x 4`），实测 HBM 增量直降 **`-3.33 GiB`**（`18.00 -> 14.67 GiB`），`det = 0.0`。
+   - **`k15_H64_16K/32K` & `H128_16K`（auto）**：100% 维持单批全宽，零回退（`+0.03%..+0.14%`）。
+   - **显式 `max_cache_mb=2048`（不再静默截断至 `768 MiB`）**：`k15_H128_32K_exp2048` 在 CP4 **`38,041.2 -> 19,679.8 us`（`-48.27%` / `1.93×`）**、CP8 **`38,209.4 -> 19,708.0 us`（`-48.42%` / `1.94×`）**。
+3. **同进程 `mte -> mte-udma` `errcode:11003` 防护、实卡示例与 FP64 精度（`[A-6]` / `[A-9]`）**：
+   - **Sil-3（CP2）**：同进程 `mte` 前向 PASS -> 切换 `mte-udma` 被 `kcp_host_create` 干净拦截并报 `CANN errcode:11003` -> 同进程重建 `mte` 前向 **PASS（`det = 0.0`）**，证明 ACL 上下文零污染。
+   - **Sil-4（CP2 & CP4）**：`examples/cp/check_kcp_shmem_batches.py` 默认 `hierarchical_scan` 在 CP2（4 epochs）与 CP4（8 epochs）全部 PASS（`out_max_abs <= 0.000941`）；全部 15/15 变更路由用例（CP4 8/8 + CP2 7/7）对照 CPU FP64 精度 100% PASS（`out_max <= 0.000460`, `st_max <= 0.004925`, `h_max <= 0.006378`, `det = 0.0`）。
 
 ## 3. 已知边界与外部依赖跟踪
 

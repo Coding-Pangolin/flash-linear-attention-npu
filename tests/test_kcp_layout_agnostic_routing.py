@@ -177,16 +177,24 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
             state, cp = _make_state_and_session(world=2, k_local=2, heads=128, mr_tree=True, mr_auto=True)
             cu = (0, 16384 * 2)
-            # H=28, 32, 64, 96, 128 Infer & Recompute -> _FAST
+            # H=28, 32, 64 at T=16K Infer -> _FAST; H=28, 32, 64, 96, 128 Recompute -> _FAST
             for h in (28, 32, 64, 96, 128):
                 for tr in (False, True):
-                    with self.subTest(case="cp2_v2_fast", h=h, train=tr):
+                    with self.subTest(case="cp2_v2_fast_16k", h=h, train=tr):
                         wire, _, proto, kid = _resolve(
                             state, cp, cu, heads=h, layout=0,
                             save_training=tr, batch_exchange_mode=2,
                         )
-                        self.assertEqual((proto[0], proto[2], (wire >> 37) & 0xF), (2, False, shmem._FAST))
+                        exp_algo = shmem._FAST if (tr or h <= 64) else shmem._STREAM
+                        self.assertEqual((proto[0], proto[2], (wire >> 37) & 0xF), (2, False, exp_algo))
                         self.assertEqual(kid, 19 if tr else 16)
+            # Short-T INFER (T=4096) keeps _STREAM (0 regression), while RECOMPUTE uses _FAST
+            cu4k = (0, 4096 * 2)
+            for h in (32, 64, 128):
+                wire_inf, _, _, _ = _resolve(state, cp, cu4k, heads=h, layout=0, batch_exchange_mode=2)
+                self.assertEqual((wire_inf >> 37) & 0xF, shmem._STREAM)
+                wire_rec, _, _, _ = _resolve(state, cp, cu4k, heads=h, layout=0, save_training=True, batch_exchange_mode=2)
+                self.assertEqual((wire_rec >> 37) & 0xF, shmem._FAST)
             # H=16 (SubWave W=32 -> 16*2 == 32, not > W) & H=48 (48 % 32 != 0) -> _STREAM
             for h in (16, 48):
                 with self.subTest(case="cp2_stream_keep", h=h):

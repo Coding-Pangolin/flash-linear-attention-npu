@@ -985,6 +985,8 @@ class _ShmemState:
             if not (1 <= qk_heads <= actual_heads <= 128) or actual_heads % qk_heads != 0:
                 raise ValueError("GVA requires 1 <= H <= HV <= 128 and HV % H == 0")
         with self._submit_lock:
+            if self.handle is None:
+                raise RuntimeError("KCP SHMEM requires an open session on its creation stream")
             if self._poisoned:
                 raise RuntimeError("KCP SHMEM session is poisoned after a prior protocol or collective failure")
             if agreed_protocol is None:
@@ -1028,14 +1030,16 @@ class _ShmemState:
     def check_completion(self):
         import torch
 
-        if self.handle is None:
-            raise RuntimeError("KCP SHMEM session is closed")
-        with torch.npu.device(self.device):
-            try:
-                self._drain_and_verify()
-            except BaseException:
-                self._poison()
-                raise
+        lock = getattr(self, "_submit_lock", None)
+        with (lock if lock is not None else nullcontext()):
+            if self.handle is None:
+                raise RuntimeError("KCP SHMEM session is closed")
+            with torch.npu.device(self.device):
+                try:
+                    self._drain_and_verify()
+                except BaseException:
+                    self._poison()
+                    raise
 
     def _drain_and_verify(self):
         self._flush()
@@ -1058,24 +1062,26 @@ class _ShmemState:
     def close(self):
         import torch
 
-        if self.handle is None:
-            return
-        with torch.npu.device(self.device):
-            handle = self.handle
-            _collective(self.group, self.devices, "seal", lambda: self.host.seal(handle))
-            try:
-                _collective(self.group, self.devices, "flush submissions", self._flush)
-                status = _collective(self.group, self.devices, "drain", lambda: self.host.drain(handle))
-            except BaseException:
-                self._poison()
-                raise
-            self.handle = None
-            _collective(self.group, self.devices, "finalize", lambda: self.host.destroy(handle))
-            errors = _reports(self.group, status)
-            failed = [f"rank {rank} device {self.devices[rank]}: status {code}"
-                      for rank, code in enumerate(errors) if code]
-            if failed:
-                raise RuntimeError("KCP SHMEM forward did not complete on " + "; ".join(failed))
+        lock = getattr(self, "_submit_lock", None)
+        with (lock if lock is not None else nullcontext()):
+            if self.handle is None:
+                return
+            with torch.npu.device(self.device):
+                handle = self.handle
+                _collective(self.group, self.devices, "seal", lambda: self.host.seal(handle))
+                try:
+                    _collective(self.group, self.devices, "flush submissions", self._flush)
+                    status = _collective(self.group, self.devices, "drain", lambda: self.host.drain(handle))
+                except BaseException:
+                    self._poison()
+                    raise
+                self.handle = None
+                _collective(self.group, self.devices, "finalize", lambda: self.host.destroy(handle))
+                errors = _reports(self.group, status)
+                failed = [f"rank {rank} device {self.devices[rank]}: status {code}"
+                          for rank, code in enumerate(errors) if code]
+                if failed:
+                    raise RuntimeError("KCP SHMEM forward did not complete on " + "; ".join(failed))
 
 
 def _prepare_shmem(device, rank, heads, transport, exchange_mode, rank_to_pe):
@@ -1277,10 +1283,12 @@ class FlashKdaCpSession:
         self._shmem.check_completion()
 
     def close(self):
-        self._shmem.close()
-        bounds_h2d = getattr(self, "_bounds_h2d", None)
-        if bounds_h2d is not None:
-            bounds_h2d.clear()
+        try:
+            self._shmem.close()
+        finally:
+            bounds_h2d = getattr(self, "_bounds_h2d", None)
+            if bounds_h2d is not None:
+                bounds_h2d.clear()
 
 
 def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
@@ -1436,6 +1444,15 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         raise ValueError("KCP SHMEM needs distinct physical devices")
     if transport == 1 and not single_host and not same_chassis:
         raise ValueError("multi-node MTE requires a confirmed shared chassis")
+    if transport == 5 and world >= 64:
+        import warnings
+        warnings.warn(
+            f"KCP engine='mte-udma' at world_size={world}: SHMEM 1.7.0 creates O(P^2) UDMA QPs "
+            f"({world * (world - 1)} QPs), which can exceed the 30s bootstrap timeout at CP>=64; "
+            "use engine='mte' on full-mesh SuperPoD topologies",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     local_world_size = _local_world_size(hosts, local_world_size, virtual)
     num_nodes = world // local_world_size
     # The bridge splits logical CP ranks in half. Physical PE sorting cannot fix

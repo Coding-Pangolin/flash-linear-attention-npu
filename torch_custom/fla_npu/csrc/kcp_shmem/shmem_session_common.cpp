@@ -75,5 +75,5 @@ extern "C" int kcp_shmem_finalize(uint8_t* arena)
 
 extern "C" int kcp_shmem_drain(aclrtStream stream)
 {
-    return aclrtSynchronizeStreamWithTimeout(stream, 15000);
+    return aclrtSynchronizeStreamWithTimeout(stream, 120000);
 }

@@ -167,5 +167,126 @@ class TestWave74BuildAndPackaging(unittest.TestCase):
         self.assertIs(warns[0].category, RuntimeWarning)
 
 
+
+class TestWave74RuntimeAndLifecycle(unittest.TestCase):
+    def test_closed_session_raises_runtime_error_consistently_in_kda_and_session(self):
+        import threading
+        from types import SimpleNamespace as NS
+        import torch
+        from test_kcp_contract import flash, metadata
+
+        closed_state = NS(handle=None, strict_agree=False, _submit_lock=threading.Lock())
+        cp = shmem.FlashKdaCpSession(closed_state, 0, 2, 16)
+        ctx = metadata.FlashKdaCpContext(
+            session=cp,
+            metadata=metadata.build_contiguous_metadata([0, 64], rank=0, world_size=2),
+            local_cu_seqlens=torch.tensor([0, 32], dtype=torch.int32),
+            pre_num_ranks_by_part=(0,),
+            post_num_ranks_by_part=(1,),
+            batch_id=1,
+            exchange_mode=2,
+        )
+        t = torch.zeros((1, 32, 16, 128), dtype=torch.bfloat16)
+        b = torch.zeros((1, 32, 16), dtype=torch.float32)
+        with self.assertRaisesRegex(RuntimeError, "FlashKdaCpSession is closed"):
+            flash.flash_kda_cp(t, t, t, t, b, cp_context=ctx)
+        with self.assertRaisesRegex(RuntimeError, "FlashKdaCpSession is closed"):
+            _ = cp.current_epoch
+
+    def test_close_clears_bounds_h2d_in_finally_and_locks_concurrent_forward(self):
+        import threading
+        from types import SimpleNamespace as NS
+        import torch
+
+        cleared = []
+
+        class _Pool:
+            def clear(self):
+                cleared.append(True)
+
+        class _FailState:
+            def close(self):
+                raise RuntimeError("boom during close")
+
+        cp = shmem.FlashKdaCpSession(_FailState(), 0, 2, 16)
+        cp._bounds_h2d = _Pool()
+        with self.assertRaisesRegex(RuntimeError, "boom during close"):
+            cp.close()
+        self.assertEqual(cleared, [True])
+
+        # Verify real multithreaded serialization on _submit_lock between close() and check_completion().
+        from test_kcp_contract import ascendc
+        with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
+            state = shmem._ShmemState(
+                1, NS(npu_stream=1), torch.device("cpu"), object(), (0, 1),
+                exchange_mode=6, host=NS(), supports_training_caches=True,
+            )
+        entered = threading.Event()
+        release = threading.Event()
+        done_chk = threading.Event()
+        err_chk = []
+
+        def worker_check():
+            try:
+                state.check_completion()
+            except Exception as exc:
+                err_chk.append(exc)
+            finally:
+                done_chk.set()
+
+        # Hold _submit_lock (simulating in-flight _forward or close) -> check_completion must block until released.
+        with state._submit_lock:
+            t_chk = threading.Thread(target=worker_check)
+            t_chk.start()
+            self.assertFalse(done_chk.wait(timeout=0.05), "check_completion bypassed _submit_lock")
+            state.handle = None
+        t_chk.join(timeout=2.0)
+        self.assertTrue(done_chk.is_set())
+        self.assertEqual(len(err_chk), 1)
+        self.assertIsInstance(err_chk[0], RuntimeError)
+        self.assertIn("closed", str(err_chk[0]))
+
+        # Verify _forward() re-checks self.handle is None inside _submit_lock, and drain timeout is 120000 ms.
+        src = (ROOT / "torch_custom/fla_npu/fla_npu/cp/session.py").read_text(encoding="utf-8")
+        self.assertIn("with self._submit_lock:\n            if self.handle is None:", src)
+        common_cpp = (ROOT / "torch_custom/fla_npu/csrc/kcp_shmem/shmem_session_common.cpp").read_text(encoding="utf-8")
+        self.assertIn("aclrtSynchronizeStreamWithTimeout(stream, 120000)", common_cpp)
+
+    def test_cp64_mte_udma_emits_runtime_warning(self):
+        import torch.distributed as dist
+
+        boot = kcp_helpers.Bootstrap()
+        self.addCleanup(boot.doCleanups)
+        boot.setUp()
+        world = 64
+        topo_reports = [((f"boot-{i // 8}", f"node-{i // 8}"), i % 8, i % 8, (0, i // 32, i // 8), True) for i in range(world)]
+        round_idx = [0]
+
+        def gather(out, value, group):
+            round_idx[0] += 1
+            if round_idx[0] == 1:
+                sig, _topo, err = value
+                self.assertIsNone(err)
+                out[:] = [(sig, t, None) for t in topo_reports]
+            else:
+                out[:] = [None] * world
+
+        def broadcast(packet, src, group):
+            packet[0] = b"uid"
+
+        with (patch.object(dist, "get_world_size", return_value=world),
+              patch.object(dist, "get_rank", return_value=0),
+              patch.object(dist, "all_gather_object", side_effect=gather),
+              patch.object(dist, "broadcast_object_list", side_effect=broadcast),
+              patch.object(shmem, "_node_identity", return_value=("boot-0", "node-0")),
+              patch.object(shmem, "_probe_superpod_topology", return_value=(0, 0, 0, 0)),
+              warnings.catch_warnings(record=True) as rec):
+            warnings.simplefilter("always")
+            boot.create(engine="mte-udma")
+        udma_warns = [w for w in rec if "O(P^2)" in str(w.message) and "4032" in str(w.message)]
+        self.assertEqual(len(udma_warns), 1)
+        self.assertIs(udma_warns[0].category, RuntimeWarning)
+
+
 if __name__ == "__main__":
     unittest.main()

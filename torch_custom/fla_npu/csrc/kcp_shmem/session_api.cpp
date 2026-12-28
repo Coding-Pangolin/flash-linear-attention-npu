@@ -51,6 +51,7 @@ struct Session {
 std::mutex mutex;
 std::condition_variable submissionFinished;
 std::optional<Session> active;
+std::optional<uint32_t> lastTransport;
 int64_t nextId = 1;
 bool poisoned = false;
 thread_local char lastError[256] = {};
@@ -166,6 +167,11 @@ extern "C" int kcp_host_create(const KcpHostConfig* config, const int64_t* rankT
         if (valid) {
             return valid;
         }
+        if (lastTransport.has_value() && *lastTransport != config->transport) {
+            return Status(
+                "cannot switch SHMEM transport in the same process (CANN errcode:11003); start a fresh worker process",
+                kStateError);
+        }
         active.emplace(Session{nextId++, *config, {rankToPe, rankToPe + config->world}, plan});
         auto& session = *active;
         const auto& c = session.config;
@@ -179,6 +185,7 @@ extern "C" int kcp_host_create(const KcpHostConfig* config, const int64_t* rankT
         if (rc) {
             return rc;
         }
+        lastTransport = c.transport;
         auto& window = session.forward;
         window.arena = static_cast<uint8_t*>(aclshmem_malloc(plan.window_bytes));
         if (!window.arena) {

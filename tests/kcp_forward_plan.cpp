@@ -13,7 +13,7 @@ struct Platform { NpuArch GetCurNpuArch() { return arch; } };
 Platform GetCurrentPlatformInfo() { return {}; }
 }
 static unsigned long heap, windowBytes;
-static int drained, completion, streamError, copyError, failWrite, writes;
+static int drained, completion, streamError, copyError, failWrite, writes, initShmemCalls;
 static int actualPe = 2, actualWorld = 4;
 int aclshmem_my_pe() { return actualPe; }
 int aclshmem_n_pes() { return actualWorld; }
@@ -33,6 +33,7 @@ int aclrtFree(void*) { return 0; }
 #include "kcp_shmem/forward_host.cpp"
 #include "kcp_shmem/session_api.cpp"
 int KcpShmem::InitializeShmem(const uint8_t*, size_t, uint32_t, uint32_t, uint32_t, uint64_t bytes) {
+    ++initShmemCalls;
     heap = bytes;
     return 0;
 }
@@ -138,6 +139,26 @@ int main() {
         streamError = copyError = 0;
         completion = submission.epoch;
         assert(kcp_host_drain(id, &status) == 0 && status == kStateError);
+        assert(kcp_host_destroy(id) == 0);
+    }
+
+    // Wave 74 [A-6]: switching SHMEM transport in the same process must fail fast
+    // without calling aclshmemx_init_attr and without poisoning the ACL runtime,
+    // while kcp_host_preflight stays unaffected and re-opening the original transport succeeds.
+    {
+        KcpHostConfig switched = c;
+        switched.transport = 5;
+        assert(kcp_host_preflight(&switched, peers) == 0);
+        const int beforeInit = initShmemCalls;
+        assert(kcp_host_create(&switched, peers, uid, sizeof(uid), &id) == kStateError);
+        assert(id == 0 && !poisoned && !active && initShmemCalls == beforeInit);
+        assert(std::strstr(kcp_host_last_error(), "11003") != nullptr);
+        assert(std::strstr(kcp_host_last_error(), "cannot switch SHMEM transport") != nullptr);
+        // Same transport (mte=1) still succeeds cleanly in the same process.
+        assert(kcp_host_create(&c, peers, uid, sizeof(uid), &id) == 0);
+        assert(initShmemCalls == beforeInit + 1);
+        assert(kcp_host_seal(id) == 0);
+        assert(kcp_host_drain(id, &status) == 0 && status == 0);
         assert(kcp_host_destroy(id) == 0);
     }
 

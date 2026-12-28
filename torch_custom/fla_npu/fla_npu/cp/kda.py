@@ -291,7 +291,7 @@ def flash_kda_cp(q, k, v, g, beta, *, cp_context, A_log=None, dt_bias=None,
     session = cp_context.session
     shmem = session._shmem
     if shmem.handle is None:
-        raise ValueError("FlashKdaCpSession is closed")
+        raise RuntimeError("FlashKdaCpSession is closed")
 
     if not shmem.strict_agree:
         layout_id = _LAYOUT_IDS.get(layout)

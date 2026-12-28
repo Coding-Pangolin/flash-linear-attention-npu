@@ -57,8 +57,7 @@ class TestWave75KernelOpt(unittest.TestCase):
 
     def test_a11_l1_opt4_disabled_and_zero_copy_step3_in_chunked_and_2wave(self) -> None:
         mr = (ARCH35 / "multiroot_striped_tree.h").read_text(encoding="utf-8")
-        self.assertIn("#define KCP_L1_OPT4_UDMA_MQP_BATCH 0", mr)
-        self.assertNotIn("#define KCP_L1_OPT4_UDMA_MQP_BATCH 1", mr)
+        self.assertNotIn("KCP_L1_OPT4_UDMA_MQP_BATCH", mr)
 
         for fn_name in ("RunMultiRoot2Wave", "RunMultiRootChunked", "RunMultiRootStripedTree"):
             idx = mr.index(f"void {fn_name}(")

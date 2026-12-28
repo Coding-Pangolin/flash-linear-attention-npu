@@ -6,16 +6,11 @@
 
 #if defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
 #include "../affine_rows.h"
-#if defined(KCP_SHMEM_SCAN_L1_SUMMARY)
 #include "chunk32_l1_summary.h"
-#else
-#include "chunk32_summary.h"
-#endif
 #include "chunk32_w_cache.h"
 #include "block_summary.h"
 #include "block_summary_128.h"
 #include "cached_forward.h"
-#include "../chunk_recurrence.h"
 #include "../v2_routing_policy.h"
 #include "../arch35_v2/v2_compute_bridge.h"
 #include "../arch35_v2/sum64_em_v2.h"
@@ -232,10 +227,6 @@ __aicore__ __attribute__((noinline)) void GatherRunSegment(
                 ? cache.h0 + (uint64_t{segment} * p.heads + head) * kState : nullptr;
             forward.ProcessBoundTask(windows, false, outgoing, compactOutgoing, saved);
         } else {
-#if defined(KCP_SHMEM_SCAN_PREPARE_RECEIVER)
-            // Binding reset the cursor. Pair 0 is already in UB on the prepared path.
-            forward.gqkdb_cnt = static_cast<uint32_t>(firstPairReady);
-#endif
             forward.ProcessBoundTask(windows, firstPairReady, outgoing, compactOutgoing);
         }
         PipeBarrier<PIPE_ALL>();
@@ -1954,19 +1945,6 @@ public:
         GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, p_.segments - 1, false, false, p_.Slot(sendSlot), compactOutgoing);
     }
 
-#if defined(KCP_SHMEM_SCAN_PREPARE_RECEIVER) && defined(__DAV_C310_VEC__)
-    __aicore__ inline void PrepareScanFirstPair()
-    {
-        // This path owns one head. Its local qplus starts at byte 16384,
-        // above the prefix product's 16 KiB scratch window.
-        const auto* bounds = reinterpret_cast<__gm__ const int32_t*>(p_.offsets);
-        const uint32_t length = bounds[1] - bounds[0];
-        const uint32_t windows = (length + tokens_per_group - 1) / tokens_per_group;
-        WindowForward<bfloat16_t, true, true, true, Policy> forward;
-        BindGatherForwardVector(forward, p_, windows, 0, worker_);
-        forward.PrepareBoundTaskFirstPair();
-    }
-#endif
 
     __aicore__ inline void RunSegment(uint32_t segment, bool initial, bool firstPairReady = false)
     {

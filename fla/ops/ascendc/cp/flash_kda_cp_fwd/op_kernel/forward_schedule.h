@@ -39,7 +39,7 @@ __aicore__ inline void RunMultiRoot(const GatherForward& p, Compute& work, uint3
 // Both fast schedules may overlap independent packed segments with the receive.
 template<bool Cube, bool Flat, class Compute>
 __aicore__ inline void PrepareScan(const GatherForward& p, Compute& work, uint32_t worker, uint32_t lane,
-    bool reuseTail, bool directRelay, bool& ranTrailingLocalSegments, bool& seg0CacheReady)
+    bool reuseTail, bool& ranTrailingLocalSegments, bool& seg0CacheReady)
 {
     const bool compute = worker < p.workers;
     const bool incoming = p.firstSource < p.rank;
@@ -55,28 +55,6 @@ __aicore__ inline void PrepareScan(const GatherForward& p, Compute& work, uint32
                 RunWavePipelinedR0<Cube>(p, work, worker, lane, sendSlot);
             } else if (reuseTail) {
                 work.ForwardZeroTail(sendSlot, true);
-            } else if (directRelay) {
-                work.PrepareCacheOnly();
-                const auto* b0 = reinterpret_cast<__gm__ const int32_t*>(p.offsets);
-                const uint32_t len0 = static_cast<uint32_t>(b0[1] - b0[0]);
-                const uint32_t c0 = (len0 + 31U) / 32U;
-                const uint32_t pSplit0 = KcpCache32::TailSplitGroup(p.heads, p.workers, c0);
-                const uint32_t fullH0 = (pSplit0 > 1U) ? ((p.heads / p.workers) * p.workers) : p.heads;
-                if (p.segments == 1U && (p.caches.h0 == nullptr || Compute::kFlatRecompute) &&
-                    KcpCache32::CanDualStreamSameHead(c0, len0 / 32U)) {
-                    if (pSplit0 == 1U && p.heads <= p.workers) {
-                        work.PrepareHalfSubSummaries(0U, p.heads);
-                    } else if (pSplit0 > 1U) {
-                        if (work.UseV2Cache3Zone() && fullH0 > 0U && fullH0 <= p.workers) {
-                            work.PrepareHalfSubSummaries(0U, fullH0);
-                        }
-                        work.PrepareTailSummaries();
-                    } else {
-                        work.PrepareTailSummaries();
-                    }
-                } else {
-                    work.PrepareTailSummaries();
-                }
             } else if (usePrepareCache) {
                 work.SummaryCached(sendSlot);
                 seg0CacheReady = true;
@@ -139,11 +117,9 @@ __aicore__ inline void RunFlat(const GatherForward& p, Compute& work, uint32_t w
     // A packed rank can receive for its first sequence and start a different
     // sequence in its tail. Its seeded or zero-start forward already produces E.
     const bool reuseTail = !p.relativeScores && p.postNumRanks != 0 && (!incoming || p.segments > 1);
-    // Wave 57-lite (expB): disable r1 serial directRelay so all ranks run O(log P) doubling.
-    const bool directRelay = false;
     bool ranTrailingLocalSegments = false;
     bool seg0CacheReady = false;
-    PrepareScan<Cube, true>(p, work, worker, lane, reuseTail, directRelay, ranTrailingLocalSegments, seg0CacheReady);
+    PrepareScan<Cube, true>(p, work, worker, lane, reuseTail, ranTrailingLocalSegments, seg0CacheReady);
     bool deferredRelease = false;
     bool scanHealthy = true;
     bool ranPackedMiddle = false;
@@ -264,7 +240,7 @@ __aicore__ inline void RunCommFallback(const GatherForward& p, Compute& work, ui
     const bool reuseTail = !p.relativeScores && p.postNumRanks != 0 && (!incoming || p.segments > 1);
     bool ranTrailingLocalSegments = false;
     bool seg0CacheReady = false;
-    PrepareScan<Cube, false>(p, work, worker, lane, reuseTail, false, ranTrailingLocalSegments, seg0CacheReady);
+    PrepareScan<Cube, false>(p, work, worker, lane, reuseTail, ranTrailingLocalSegments, seg0CacheReady);
     bool hierHealthy = true;
     bool hierDeferredUdma = false;
     bool hierUdmaSubmitted = false;

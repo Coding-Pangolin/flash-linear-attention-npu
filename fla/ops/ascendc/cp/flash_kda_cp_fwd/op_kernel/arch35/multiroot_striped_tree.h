@@ -15,11 +15,6 @@ namespace KcpShmem {
 #ifndef KCP_L1_OPT2_MTE_BCAST
 #define KCP_L1_OPT2_MTE_BCAST 1
 #endif
-#ifndef KCP_L1_OPT4_UDMA_MQP_BATCH
-// Disabled while shmem_session_common.cpp locks UDMA QP=1U (until SHMEM 1.7.0 sparse-peer
-// multi-QP is available), eliminating 5 unreachable unsanitized codegen sites.
-#define KCP_L1_OPT4_UDMA_MQP_BATCH 0
-#endif
 
 constexpr uint32_t kScanFlagMultiRootTree = (1U << 16);
 constexpr uint32_t kScanFlagStageBRadix4 = (1U << 17);
@@ -1279,12 +1274,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                     }
                 }
                 // Non-MTE (UDMA QP=1 1-WQE async, or L1-Opt 4 batched Multi-QP UDMA with 1 SyncAll!)
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                GM_ADDR mqpDst[4];
-                GM_ADDR mqpRdy[4];
-                uint32_t mqpPeers[4];
-                uint32_t mqpCnt = 0U;
-#endif
                 const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                 for (uint32_t j = 1U; j <= fanout; ++j) {
                     if (nodeRank + j >= N) {
@@ -1303,12 +1292,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                                                rdyAddr, waveEpochW[w], nodeKindW[w], tPe, 0U);
                             MultiRootAddDeferUdmaPeer(deferUdmaPeers, deferUdmaCnt, tPe);
                         }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                    } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
-                        mqpDst[mqpCnt] = dstSlot;
-                        mqpRdy[mqpCnt] = rdyAddr;
-                        mqpPeers[mqpCnt++] = tPe;
-#endif
                     } else {
                         PutRangeNonMteAndPublish(
                             dstSlot, nodeBaseAddrW[w], sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -1316,14 +1299,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                             compute, sendOk, healthy);
                     }
                 }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                if (mqpCnt > 0U) {
-                    PutBatchUdmaParallelAndPublish(
-                        mqpDst, nodeBaseAddrW[w], sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
-                        mqpCnt, waveEpochW[w], nodeKindW[w], worker, lane, p.workers, p.controlWorker,
-                        compute, sendOk, healthy);
-                }
-#endif
             }
         }
 #endif
@@ -1426,12 +1401,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                         uint32_t rdUdmaPeers[4];
                         uint32_t rdUdmaCnt = 0U;
                         bool anyRdUdma = false;
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                        GM_ADDR mqpDst[4];
-                        GM_ADDR mqpRdy[4];
-                        uint32_t mqpPeers[4];
-                        uint32_t mqpCnt = 0U;
-#endif
                         const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                         for (uint32_t j = 1U; j <= rf; ++j) {
                             if (nodeRank + j * stride >= N) {
@@ -1451,12 +1420,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                                                        rdyAddr, waveEpochW[w], curNodeKind, tPe, 0U);
                                     rdUdmaPeers[rdUdmaCnt++] = tPe;
                                 }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
-                                mqpDst[mqpCnt] = dstSlot;
-                                mqpRdy[mqpCnt] = rdyAddr;
-                                mqpPeers[mqpCnt++] = tPe;
-#endif
                             } else {
                                 PutRangeNonMteAndPublish(
                                     dstSlot, curNodeBase, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -1464,14 +1427,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRoot2Wave(
                                     compute, sendOk, healthy);
                             }
                         }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                        if (mqpCnt > 0U) {
-                            PutBatchUdmaParallelAndPublish(
-                                mqpDst, curNodeBase, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
-                                mqpCnt, waveEpochW[w], curNodeKind, worker, lane, p.workers, p.controlWorker,
-                                compute, sendOk, healthy);
-                        }
-#endif
                         if (anyRdUdma) {
                             if (worker == p.controlWorker && lane == 0) {
                                 for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -1927,12 +1882,6 @@ __aicore__ inline void MultiRootBroadcastBridge(
         uint32_t rdUdmaPeers[4];
         uint32_t rdUdmaCnt = 0U;
         bool anyRdUdma = false;
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-        GM_ADDR mqpDst[4];
-        GM_ADDR mqpRdy[4];
-        uint32_t mqpPeers[4];
-        uint32_t mqpCnt = 0U;
-#endif
         const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
         for (uint32_t j = 1U; j <= rf; ++j) {
             const uint32_t tPe = static_cast<uint32_t>(p.rankToPe[p.rank + j * stride * K]);
@@ -1946,26 +1895,12 @@ __aicore__ inline void MultiRootBroadcastBridge(
                                        rdyAddr, waveEpoch, bKind, tPe, 0U);
                     rdUdmaPeers[rdUdmaCnt++] = tPe;
                 }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
-                mqpDst[mqpCnt] = bSrc;
-                mqpRdy[mqpCnt] = rdyAddr;
-                mqpPeers[mqpCnt++] = tPe;
-#endif
             } else {
                 PutRangeNonMteAndPublish(
                     bSrc, bSrc, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
                     waveEpoch, bKind, worker, lane, p.workers, p.controlWorker, compute, sendOk, healthy);
             }
         }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-        if (mqpCnt > 0U) {
-            PutBatchUdmaParallelAndPublish(
-                mqpDst, bSrc, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
-                mqpCnt, waveEpoch, bKind, worker, lane, p.workers, p.controlWorker,
-                compute, sendOk, healthy);
-        }
-#endif
         if (anyRdUdma) {
             if (worker == p.controlWorker && lane == 0) {
                 for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -2395,12 +2330,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                         uint32_t rdUdmaPeers[4];
                         uint32_t rdUdmaCnt = 0U;
                         bool anyRdUdma = false;
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                        GM_ADDR mqpDst[4];
-                        GM_ADDR mqpRdy[4];
-                        uint32_t mqpPeers[4];
-                        uint32_t mqpCnt = 0U;
-#endif
                         const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                         for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
                             const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
@@ -2429,12 +2358,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                                         rdUdmaPeers[rdUdmaCnt++] = tPe;
                                     }
                                 }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                            } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
-                                mqpDst[mqpCnt] = dstSlot;
-                                mqpRdy[mqpCnt] = rdyAddr;
-                                mqpPeers[mqpCnt++] = tPe;
-#endif
                             } else {
                                 PutRangeNonMteAndPublish(
                                     dstSlot, curNodeBase, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -2442,14 +2365,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRootChunked(
                                     compute, sendOk, healthy);
                             }
                         }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                        if (mqpCnt > 0U) {
-                            PutBatchUdmaParallelAndPublish(
-                                mqpDst, curNodeBase, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
-                                mqpCnt, batchEpoch, nodeKind, worker, lane, p.workers, p.controlWorker,
-                                compute, sendOk, healthy);
-                        }
-#endif
                         if (!canDeferRound && anyRdUdma) {
                             if (worker == p.controlWorker && lane == 0) {
                                 for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {
@@ -3043,12 +2958,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                     uint32_t rdUdmaPeers[4];
                     uint32_t rdUdmaCnt = 0U;
                     bool anyRdUdma = false;
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                    GM_ADDR mqpDst[4];
-                    GM_ADDR mqpRdy[4];
-                    uint32_t mqpPeers[4];
-                    uint32_t mqpCnt = 0U;
-#endif
                     const uint32_t activeQps = UdmaQpCount(p.workers * 2U);
                     for (uint32_t sIdx = 0U; sIdx < rf; ++sIdx) {
                         const uint32_t j = 1U + ((sIdx + nodeRank) % rf);
@@ -3077,12 +2986,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                                     rdUdmaPeers[rdUdmaCnt++] = tPe;
                                 }
                             }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                        } else if (IsUdmaPeer(tPe) && sendBytes > 0ULL && activeQps > 1U) {
-                            mqpDst[mqpCnt] = dstSlot;
-                            mqpRdy[mqpCnt] = rdyAddr;
-                            mqpPeers[mqpCnt++] = tPe;
-#endif
                         } else {
                             PutRangeNonMteAndPublish(
                                 dstSlot, curNodeBase, sendBytes, tPe, rdyAddr, p.arena + p.window.staging,
@@ -3090,14 +2993,6 @@ __aicore__ __attribute__((noinline)) void RunMultiRootStripedTree(
                                 compute, sendOk, healthy);
                         }
                     }
-#if KCP_L1_OPT4_UDMA_MQP_BATCH
-                    if (mqpCnt > 0U) {
-                        PutBatchUdmaParallelAndPublish(
-                            mqpDst, curNodeBase, sendBytes, mqpPeers, mqpRdy, p.arena + p.window.staging,
-                            mqpCnt, waveEpoch, nodeKind, worker, lane, p.workers, p.controlWorker,
-                            compute, sendOk, healthy);
-                    }
-#endif
                     if (!canDeferRound && anyRdUdma) {
                         if (worker == p.controlWorker && lane == 0) {
                             for (uint32_t q = 0U; q < rdUdmaCnt; ++q) {

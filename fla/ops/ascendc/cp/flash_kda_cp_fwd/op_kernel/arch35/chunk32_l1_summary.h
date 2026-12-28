@@ -126,23 +126,7 @@ constexpr uint32_t kNextUUb = 116 * 1024;
 constexpr uint32_t kDeltaUb = 184 * 1024;
 static_assert(kDeltaUb + kPayload * sizeof(float) / 2 <= 248 * 1024);
 constexpr uint32_t kTracePairs = 8;
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-constexpr uint32_t kTraceLaneBase = 17;
-constexpr uint32_t kTraceLaneFields = 7;
-constexpr uint32_t kTraceCubeFirstWuDone = kTraceLaneBase + 2 * kTraceLaneFields;
-constexpr uint32_t kTraceFields = kTraceCubeFirstWuDone + 1;
-enum LaneTraceField : uint32_t {
-    kTraceScoresAcquired,
-    kTraceTriangularReady,
-    kTraceVectorInverseDone,
-    kTraceState0Begin,
-    kTraceState0Done,
-    kTraceState1Begin,
-    kTraceState1Done,
-};
-#else
 constexpr uint32_t kTraceFields = 17;
-#endif
 // AIC/AIV scalar stores must not share a GM cache line.
 constexpr uint32_t kTraceStride = 16;
 #if defined(__DAV_C310_CUBE__) || defined(__DAV_C310_VEC__)
@@ -278,12 +262,6 @@ __aicore__ inline void Mark(const Inputs& input, uint32_t task, uint32_t pair, u
     }
 }
 
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL) && defined(__DAV_C310_VEC__)
-__aicore__ inline void MarkLane(const Inputs& input, uint32_t task, uint32_t pair, LaneTraceField field)
-{
-    Mark(input, task, pair, kTraceLaneBase + AscendC::GetSubBlockIdx() * kTraceLaneFields + field);
-}
-#endif
 
 __aicore__ inline uint32_t PairChunks(uint32_t totalChunks, uint32_t pair)
 {
@@ -291,20 +269,6 @@ __aicore__ inline uint32_t PairChunks(uint32_t totalChunks, uint32_t pair)
 }
 
 #if defined(__DAV_C310_CUBE__)
-#if defined(KCP_SHMEM_SCAN_EARLY_WU)
-template<uint32_t Lane>
-__aicore__ inline void WaitInverseLane()
-{
-    AscendC::CrossCoreWaitFlag<4, PIPE_MTE2>(kInverseReady + 16 * Lane);
-    AscendC::PipeBarrier<PIPE_ALL>();
-}
-
-template<uint32_t Lane>
-__aicore__ inline void WaitInverseLaneMte1()
-{
-    AscendC::CrossCoreWaitFlag<4, PIPE_MTE1>(kInverseReady + 16 * Lane);
-}
-#endif
 
 template <bool OverlapScores, bool SaveCache = false, bool FastSync = false, bool FusePreMerge64 = false>
 __aicore__ inline void FormScores(WindowForward<bfloat16_t>& original, const Inputs& input, uint32_t task, uint32_t pair)
@@ -516,15 +480,8 @@ __aicore__ inline __attribute__((always_inline)) void FormCacheWuPair(
     if (count == 2) {
         AscendC::LoadData(L0b<bfloat16_t>(CacheWuSlot<1>::offset), L1b<bfloat16_t>(RhsL1(pair, 1)), rhs);
     }
-#if defined(KCP_SHMEM_SCAN_EARLY_WU)
-    WaitInverseLaneMte1<0>();
-#else
     WaitLanesMte1<kInverseReady>();
-#endif
     IssueCacheWu<0>();
-#if defined(KCP_SHMEM_SCAN_EARLY_WU)
-    WaitInverseLaneMte1<1>(); // Lane 1 signals even on a one-chunk tail.
-#endif
     if (count == 2) {
         IssueCacheWu<1>();
     }
@@ -700,25 +657,13 @@ __aicore__ inline void Run(const Inputs& input, const Schedule& schedule)
             if constexpr (!OverlapScores) {
                 FormScores<false, SaveCache>(original, input, task, pair);
             }
-#if defined(KCP_SHMEM_SCAN_EARLY_WU)
-            WaitInverseLane<0>();
-#else
             WaitLanes<kInverseReady>();
-#endif
 
             Mark(input, task, pair, 6);  // First factor/application GEMMs begin.
             const uint32_t count = PairChunks(chunks, pair);
             const uint32_t ch = KcpCache32::CacheHeadSlot(head, schedule.cacheHeads);
             GM_ADDR c0 = SaveCache ? KcpCache32::ChunkBase(input.cache, ch, schedule.cacheChunks, pair * 2) : nullptr;
             FormWu<SaveCache, false>(original, gemm, InverseL1(0), RhsL1(pair, 0), kWL1, kUUb, c0);
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-            Mark(input, task, pair, kTraceCubeFirstWuDone);
-#endif
-#if defined(KCP_SHMEM_SCAN_EARLY_WU)
-            // Projection shares UB with AIV1's inverse scratch. Its ready flag is
-            // emitted even for a one-chunk tail and must be consumed each pair.
-            WaitInverseLane<1>();
-#endif
             for (uint32_t chunk = 0; chunk < count; ++chunk) {
                 gemm.ProjectFromL1<kRows, stateW, kDim>(
                     chunk == 0 ? kWL1 : kNextWL1, kStateL1, kExchangeUb);
@@ -801,12 +746,6 @@ static_assert(kAqkNdUb >= kInverse + kRows * kRows * sizeof(bfloat16_t));
 static_assert(kAkkNdUb >= kAqkNdUb + kRows * kRows * sizeof(bfloat16_t));
 static_assert(kAkkNdUb + kRows * kRows * sizeof(bfloat16_t) <= kNextUUb);
 static_assert(kAkkNdUb + kRows * kRows * sizeof(bfloat16_t) <= kStateUb);
-#if defined(KCP_SHMEM_SCAN_EARLY_WU)
-// The first FormWu may publish U while AIV1 still uses the inverse buffers.
-static_assert(kTriangular + kRows * kRows * sizeof(float) <= kUUb);
-static_assert(kInvTmp + kRows * kRows * sizeof(float) <= kUUb);
-static_assert(kUUb + (kRows / 2) * kDim * sizeof(bfloat16_t) <= kInverse);
-#endif
 constexpr uint32_t kResidentUb = kStateUb;
 static_assert(kNextUUb + (kRows / 2) * kDim * sizeof(bfloat16_t) <= kResidentUb);
 constexpr uint32_t kLaneRows = kDim / 2;
@@ -1459,9 +1398,6 @@ __aicore__ inline void ExportInverse(Orig& original, uint32_t bank,
             nullptr, RawUb(kBeta + bank * 256 - original.subid * kRows * sizeof(float)));
         PipeBarrier<PIPE_ALL>();
     }
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-    MarkLane(input, task, pair, kTraceTriangularReady);
-#endif
     original.vec_tril_inv1(RawUb(kInvTmp), RawUb(kTriangular));
     if constexpr (CacheOnly) {
         PipeBarrier<PIPE_V>();
@@ -1475,9 +1411,6 @@ __aicore__ inline void ExportInverse(Orig& original, uint32_t bank,
     } else {
         PipeBarrier<PIPE_ALL>();
     }
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-    MarkLane(input, task, pair, kTraceVectorInverseDone);
-#endif
     if constexpr (CacheOnly && !FusePreMerge64) {
         if (pair > 0) {
             WaitCubeMte3<kStateStored>();
@@ -2049,9 +1982,6 @@ __aicore__ inline void Run(const Inputs& input, const Schedule& schedule)
                 SendCube<kOperandsReady>();
             }
             WaitCube<kScoresReady>();
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-            MarkLane(input, task, pair, kTraceScoresAcquired);
-#endif
             ExportInverse<OverlapScores, SaveCache>(
                 original, bank, input, task, pair,
                 ChunkCacheAddr<SaveCache>(input.cache, KcpCache32::CacheHeadSlot(head, schedule.cacheHeads), schedule.cacheChunks, pair, lane, chunks),
@@ -2094,9 +2024,6 @@ __aicore__ inline void Run(const Inputs& input, const Schedule& schedule)
                 WaitCube<kResultReady>();
                 const uint32_t localDecay = chunk == lane
                     ? kDecay + bank * kDim * sizeof(float) + lane * kLaneRows * sizeof(float) : 0;
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-                MarkLane(input, task, pair, chunk == 0 ? kTraceState0Begin : kTraceState1Begin);
-#endif
                 StoreState<EOnly>(DecaySlot(scratch, pair, chunk), lane, isLast, localDecay);
                 if (isLast) {
                     if (state == nullptr) {
@@ -2106,9 +2033,6 @@ __aicore__ inline void Run(const Inputs& input, const Schedule& schedule)
                     }
                 }
                 PipeBarrier<PIPE_ALL>();
-#if defined(KCP_SHMEM_SCAN_INVERSE_DETAIL)
-                MarkLane(input, task, pair, chunk == 0 ? kTraceState0Done : kTraceState1Done);
-#endif
                 SendCube<kStateStored>();
             }
             PipeBarrier<PIPE_ALL>();

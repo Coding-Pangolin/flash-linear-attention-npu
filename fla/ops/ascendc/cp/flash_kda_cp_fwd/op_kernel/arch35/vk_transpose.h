@@ -69,28 +69,6 @@ __aicore__ inline void TransposeHalfStateNdFp32Rows4(__ubuf__ float* dst, __ubuf
     }
 }
 
-// Vectorized [64, 128] -> [128, 64] BF16 ND transpose (16 KiB -> 16 KiB) preserving raw uint16 bits.
-__aicore__ inline void TransposeHalfStateNdBf16(__ubuf__ uint16_t* dst, __ubuf__ uint16_t* src)
-{
-    using namespace AscendC::MicroAPI;
-    __VEC_SCOPE__ {
-        MaskReg all16 = CreateMask<uint16_t, MaskPattern::ALL>();
-        RegTensor<int16_t> seq;
-        RegTensor<uint16_t> key, vh, mask63, idx, vals;
-        Arange(seq, static_cast<int16_t>(0));
-        Duplicate(mask63, static_cast<uint16_t>(63), all16);
-        And(key, reinterpret_cast<RegTensor<uint16_t>&>(seq), mask63, all16);
-        ShiftRights(vh, reinterpret_cast<RegTensor<uint16_t>&>(seq), static_cast<int16_t>(6), all16);
-        ShiftLefts(key, key, static_cast<int16_t>(7), all16);
-        Add(idx, key, vh, all16);
-        for (uint16_t v = 0; v < 128U; v += 2U) {
-            Gather(vals, src, idx, all16);
-            DataCopy(dst + static_cast<uint32_t>(v) * 64U, vals, all16);
-            Adds(idx, idx, static_cast<uint16_t>(2), all16);
-        }
-    }
-}
-
 // Vectorized [8 V-stripes][64 K-rows][16 V-cols] BF16 NZ16 -> [128 V-rows, 64 K-cols] BF16 ND.
 // Pure-register 16x16 vintlv butterfly + DATA_BLOCK_COPY: zero Gather, zero UB bank conflict.
 __aicore__ inline void TransposeHalfStateNz16ToNdBf16(__ubuf__ uint16_t* dst, __ubuf__ uint16_t* src)

@@ -363,31 +363,19 @@ class KcpGvaHostTests(unittest.TestCase):
         l1_sum = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/chunk32_l1_summary.h").read_text(encoding="utf-8")
         self.assertIn("schedule.tokens, schedule.qkGroup, schedule.tasks, schedule.heads", l1_sum)
 
-        sum_h = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/chunk32_summary.h").read_text(encoding="utf-8")
-        self.assertIn("schedule.tokens, schedule.qkGroup, schedule.tasks, schedule.heads", sum_h)
-
         # 3. Phase 2 leader-only qHat/kHat/qRstd/kRstd & always-on betaEff in window_forward_vector.h
         wf_vec = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/window_forward_vector.h").read_text(encoding="utf-8")
         self.assertIn("const bool qkLeader = (head % qk_group) == 0U;", wf_vec)
         self.assertIn("prepare_cache_.qHat != nullptr || prepare_cache_.betaEff != nullptr", wf_vec)
         self.assertIn("else if (prepare_cache_.betaEff != nullptr)", wf_vec)
 
-        # 4. Fallback scores + state handle qkHead and leader-only writes
-        fb_scores = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/fallback/chunk32_scores.h").read_text(encoding="utf-8")
-        self.assertIn("ResolveRows(input.strides, 0, qkHead,", fb_scores)
-        self.assertIn("ResolveRows(input.strides, 1, qkHead,", fb_scores)
-        self.assertIn("prep.BindNormalization(nullptr, nullptr, 0);", fb_scores)
-
-        fb_state = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/fallback/chunk32_state.h").read_text(encoding="utf-8")
-        self.assertIn("if (qkLeader && cache.qHat != nullptr)", fb_state)
-
-        # 5. Stable launcher allocates qHat/kHat/qRstd/kRstd with qkHeads
+        # 4. Stable launcher allocates qHat/kHat/qRstd/kRstd with qkHeads
         stable_cpp = (ROOT / "torch_custom/fla_npu/csrc/src/stable_flash_kda_cp_fwd.cpp").read_text(encoding="utf-8")
         self.assertIn("qHat = kcp::allocate_sizes({1, qkHeads, tokens, 128}", stable_cpp)
         self.assertIn("kRstd = kcp::allocate_sizes({1, qkHeads, tokens}", stable_cpp)
         self.assertIn("betaEff = kcp::allocate_sizes({1, heads, tokens}", stable_cpp)
 
-        # 6. Tiling checks qkHeads on outputs 11..14 and derives qkGroup = heads / qkHeads
+        # 5. Tiling checks qkHeads on outputs 11..14 and derives qkGroup = heads / qkHeads
         tiling_cpp = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_host/op_tiling/flash_kda_cp_fwd_tiling.cpp").read_text(encoding="utf-8")
         self.assertIn("Matches(context->GetOutputShape(11), {1, qkHeads, tokens, 128})", tiling_cpp)
         self.assertIn("static_cast<uint32_t>(heads / qkHeads)", tiling_cpp)

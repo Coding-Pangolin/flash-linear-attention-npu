@@ -509,27 +509,6 @@ __aicore__ inline void PutRangeMtePingPong(
     PipeBarrier<PIPE_MTE3>();
 }
 
-// Pull a slice from a remote intra-node peer's symmetric HBM directly into local GM via MTE.
-__aicore__ inline void GetSliceMteParallel(GM_ADDR localDst, GM_ADDR remoteSrcSlot, uint32_t bytes, uint32_t peer)
-{
-    auto* remoteSrc = reinterpret_cast<__gm__ float*>(
-        aclshmem_ptr(remoteSrcSlot, static_cast<int32_t>(peer)));
-    auto* dstPtr = reinterpret_cast<__gm__ float*>(localDst);
-    const uint32_t elems = bytes / sizeof(float);
-    LocalTensor<float> buf(TPosition::VECCALC, 0, elems);
-    GlobalTensor<float> srcGm, dstGm;
-    srcGm.SetGlobalBuffer(remoteSrc);
-    srcGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
-    dstGm.SetGlobalBuffer(dstPtr);
-    dstGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
-    DataCopy(buf, srcGm, elems);
-    SetFlag<HardEvent::MTE2_MTE3>(0);
-    WaitFlag<HardEvent::MTE2_MTE3>(0);
-    DataCopy(dstGm, buf, elems);
-    SetFlag<HardEvent::MTE3_MTE2>(0);
-    WaitFlag<HardEvent::MTE3_MTE2>(0);
-}
-
 // Double-buffered (2x64 KiB ping-pong) MTE pull of [byteStart, byteStart + totalBytes) from remoteSrcBase to localDstBase.
 template<bool BypassDstL2 = true>
 __aicore__ inline void GetRangeMtePingPong(
@@ -590,68 +569,6 @@ __aicore__ inline void GetRangeMtePingPong(
     WaitFlag<HardEvent::MTE3_MTE2>(0);
     WaitFlag<HardEvent::MTE3_MTE2>(1);
     PipeBarrier<PIPE_MTE3>();
-}
-
-// Double-buffered (2x64 KiB ping-pong) MTE push of totalBytes from srcAddr to remote dstAddr
-// WITHOUT trailing PipeBarrier<PIPE_MTE3>(), enabling shifted multi-peer push + single aggregated barrier.
-template<bool BypassSrcL2 = false>
-__aicore__ inline void PutSliceRangeMteNoBarrier(
-    GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t totalBytes,
-    uint32_t worker, uint32_t workers, uint32_t lane, uint32_t peer)
-{
-    const uint32_t totalLanes = workers * 2U;
-    const uint32_t myLane = worker * 2U + lane;
-    if (totalBytes == 0ULL || myLane >= totalLanes) {
-        return;
-    }
-    constexpr uint64_t kAlign = 256ULL;
-    const uint64_t units = totalBytes / kAlign;
-    const uint64_t uStart = (units * myLane) / totalLanes;
-    const uint64_t uEnd = (units * (myLane + 1U)) / totalLanes;
-    if (uEnd <= uStart) {
-        return;
-    }
-    auto* remoteBase = reinterpret_cast<__gm__ float*>(aclshmem_ptr(dstAddr, static_cast<int32_t>(peer)));
-    auto* localBase = reinterpret_cast<__gm__ float*>(srcAddr);
-    GlobalTensor<float> srcGm, dstGm;
-    srcGm.SetGlobalBuffer(localBase);
-    if constexpr (BypassSrcL2) {
-        srcGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
-    }
-    dstGm.SetGlobalBuffer(remoteBase);
-    dstGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
-    SetFlag<HardEvent::MTE3_MTE2>(0);
-    SetFlag<HardEvent::MTE3_MTE2>(1);
-    uint64_t cur = uStart * kAlign;
-    uint64_t rem = (uEnd - uStart) * kAlign;
-    uint32_t idx = 0U;
-    while (rem > 0ULL) {
-        const uint32_t chunk = rem > 65536ULL ? 65536U : static_cast<uint32_t>(rem);
-        const uint32_t elems = chunk / sizeof(float);
-        const uint64_t elemOff = cur / sizeof(float);
-        if ((idx & 1U) == 0U) {
-            LocalTensor<float> buf0(TPosition::VECCALC, 0U, elems);
-            WaitFlag<HardEvent::MTE3_MTE2>(0);
-            DataCopy(buf0, srcGm[elemOff], elems);
-            SetFlag<HardEvent::MTE2_MTE3>(0);
-            WaitFlag<HardEvent::MTE2_MTE3>(0);
-            DataCopy(dstGm[elemOff], buf0, elems);
-            SetFlag<HardEvent::MTE3_MTE2>(0);
-        } else {
-            LocalTensor<float> buf1(TPosition::VECCALC, 64U * 1024U, elems);
-            WaitFlag<HardEvent::MTE3_MTE2>(1);
-            DataCopy(buf1, srcGm[elemOff], elems);
-            SetFlag<HardEvent::MTE2_MTE3>(1);
-            WaitFlag<HardEvent::MTE2_MTE3>(1);
-            DataCopy(dstGm[elemOff], buf1, elems);
-            SetFlag<HardEvent::MTE3_MTE2>(1);
-        }
-        cur += chunk;
-        rem -= chunk;
-        ++idx;
-    }
-    WaitFlag<HardEvent::MTE3_MTE2>(0);
-    WaitFlag<HardEvent::MTE3_MTE2>(1);
 }
 
 // 4-slot UB (4x32 KiB = 128 KiB) cross-peer pipelined MTE push across count peers.

@@ -47,7 +47,7 @@ class TestWave74BuildAndPackaging(unittest.TestCase):
             installed_dirs.add(entry.name)
         self.assertIn("arch35", installed_dirs)
         self.assertIn("arch35_v2", installed_dirs)
-        self.assertIn("fallback", installed_dirs)
+        self.assertFalse(list((OP_KERNEL / "fallback").glob("*.h")))
 
         # Every local #include "..." across op_kernel/ must resolve inside the installed tree.
         inc_re = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

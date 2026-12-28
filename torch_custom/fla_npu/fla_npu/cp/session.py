@@ -26,8 +26,14 @@ _WIRE_SWITCH_RESET = 1 << 7
 MAX_I32 = (1 << 31) - 1
 
 _FULL_MR_MB = 5120
-_SAVED_MR_MB = 768
+_SAVED_MR_AUTO_MB = 2560
 _AUTO_CACHE_MB = 5120
+
+_V2_PAIR_BYTES = 72192
+_V2_WORKER_SCRATCH_BYTES = 920 << 10
+_V2_RANK0_RING_PAIRS = 16
+_V2_RANK0_RING_TAIL_SCRATCH_BYTES = 728 << 10
+_V2_RANK0_RING_LIGHT_SCRATCH_BYTES = 136 << 10
 
 
 class Config(C.Structure):
@@ -266,15 +272,35 @@ def _prepare_bytes(chunks):
     return chunks * 35328 + (chunks // 2) * 2048
 
 
-def _cache_capacity(tokens, workers, reserve_bytes, max_total_ws_mb, guarded, *, mr_heads=0):
+def _v2_cache_head_stride_pairs(total_pairs):
+    return total_pairs + 17 if total_pairs >= 16 and (total_pairs & 7) == 0 else total_pairs
+
+
+def _v2_cache_3zone_workspace_bytes(cache_heads, chunks, workers):
+    total_pairs = (chunks + 1) // 2
+    max_pairs = _v2_cache_head_stride_pairs(total_pairs)
+    return cache_heads * max_pairs * _V2_PAIR_BYTES + workers * _V2_WORKER_SCRATCH_BYTES
+
+
+def _v2_rank0_ring_workspace_bytes(heads, workers):
+    ring_cache = workers * (2 * _V2_RANK0_RING_PAIRS) * _V2_PAIR_BYTES
+    has_tail_heads = workers != 0 and (heads % workers) != 0
+    scratch = workers * (_V2_RANK0_RING_TAIL_SCRATCH_BYTES if has_tail_heads else _V2_RANK0_RING_LIGHT_SCRATCH_BYTES)
+    return ring_cache + scratch
+
+
+def _cache_capacity(tokens, workers, reserve_bytes, max_total_ws_mb, guarded, *,
+                    mr_heads=0, saved_state_mr=False):
     per_head = _prepare_bytes((tokens + 31) // 32)
     fixed = reserve_bytes + workers * (448 + (32 if guarded else 0)) * 1024
     if not per_head:
         return 0
-    # None is auto. An explicit 5120 MiB still permits a full-width MR.
+    # None is auto. Explicit max_cache_mb is honored directly without silent clamping.
     if max_total_ws_mb is None:
-        fit = max(0, (_AUTO_CACHE_MB << 20) - fixed) // per_head
-        if mr_heads and fixed + mr_heads * per_head > _FULL_MR_MB << 20:
+        auto_mb = _SAVED_MR_AUTO_MB if saved_state_mr else _AUTO_CACHE_MB
+        full_mb = _SAVED_MR_AUTO_MB if saved_state_mr else _FULL_MR_MB
+        fit = max(0, (auto_mb << 20) - fixed) // per_head
+        if mr_heads and fixed + mr_heads * per_head > full_mb << 20:
             return min(workers, fit)
         return fit
     return max(0, (max_total_ws_mb << 20) - fixed) // per_head
@@ -325,9 +351,10 @@ def _fits_two_wave(heads, workers, k, slots, signals):
 
 
 def _compute_mr_batch_heads(tokens, heads, k_local, *, workers, reserve_bytes=16 * 1024 * 1024,
-                            max_total_ws_mb=None, guarded=False):
+                            max_total_ws_mb=None, guarded=False, saved_state_mr=False):
     """Choose a collective MR width, including fixed scratch in both limits."""
-    fit_heads = _cache_capacity(tokens, workers, reserve_bytes, max_total_ws_mb, guarded, mr_heads=heads)
+    fit_heads = _cache_capacity(tokens, workers, reserve_bytes, max_total_ws_mb, guarded,
+                                mr_heads=heads, saved_state_mr=saved_state_mr)
     if fit_heads >= heads:
         return heads
     align = workers
@@ -350,7 +377,8 @@ def _compute_mr_batch_heads(tokens, heads, k_local, *, workers, reserve_bytes=16
 
 def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, intermediate, guarded, cores, reserve):
     # For fixed workers and width, storage increases up to each cache-fit boundary.
-    # Invert PrepareBytesPerHead in chunk pairs, including the odd last chunk.
+    # Invert PrepareBytesPerHead in chunk pairs (including odd last chunk) and include
+    # Clean-Sheet V2 3-Zone (+17 stride / 920 KiB scratch) and V2Rank0Ring peaks.
     saved = full or intermediate
     hierarchical = (world > k if mode != 6 or not mr else
                     heads >= k and (world == 4 or (world > 4 and (world >= 8 or world > k))))
@@ -358,10 +386,12 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
     hier = hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
     repair = guarded or saved or (hier and not ((world // k) & (world // k - 1)))
     # Parity with KcpShmem::IsSavedStateMrPolicy + ResolveCacheBudget (op_kernel/v2_routing_policy.h).
-    if mr and saved and limit is not None:
-        limit = min(limit, _SAVED_MR_MB)
-    ceiling = (limit or _AUTO_CACHE_MB) << 20
+    saved_state_mr = mr and saved
+    auto_mb = _SAVED_MR_AUTO_MB if saved_state_mr else _AUTO_CACHE_MB
+    full_mb = _SAVED_MR_AUTO_MB if saved_state_mr else _FULL_MR_MB
+    ceiling = (auto_mb if limit is None else limit) << 20
     chunks = (tokens + 31) // 32
+    v2_common = (not saved) and (not hier)
     # SubWave adds a split every four chunks, up to _MAX_FORWARD_WORKERS workers. Scan cache
     # boundaries separately in each interval, including its last chunk.
     worker_limit = min(_MAX_FORWARD_WORKERS, cores)
@@ -370,6 +400,7 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
         splits = max(1, min(cores // heads, chunks // 4, (worker_limit + heads - 1) // heads))
     peak = 0
     for sub in range(1, splits + 1):
+        start = 1 if sub == 1 else 4 * sub
         end = chunks if sub == splits else 4 * (sub + 1) - 1
         workers = min(worker_limit, sub * heads)
         scratch = workers * (32 << 10) if repair else 0
@@ -377,23 +408,55 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
         if fixed > ceiling:
             raise ValueError("workspace budget below system and worker scratch reserve")
         peak = max(peak, reserve + scratch + workers * (256 << 10))
+        v2_fixed = reserve + scratch + workers * _V2_WORKER_SCRATCH_BYTES
+        r0_ws = reserve + scratch + _v2_rank0_ring_workspace_bytes(heads, workers)
+
+        candidates = {end}
         widths = range(1, heads + 1) if mr else (heads, workers, 2 * workers)
         limits = [(ceiling, width) for width in widths]
         if mr and limit is None:
-            limits.append((_FULL_MR_MB << 20, heads))
+            limits.append((full_mb << 20, heads))
         for budget, width in limits:
             pairs, tail = divmod(max(0, budget - fixed) // width, _prepare_bytes(2))
             n = min(end, pairs * 2 + int(tail >= _prepare_bytes(1)))
-            if not n or (sub > 1 and n < 4 * sub):
-                continue
+            if n >= start:
+                candidates.add(n)
+            if v2_common and heads * 2 > workers and ceiling >= v2_fixed:
+                max_stride = (ceiling - v2_fixed) // (width * _V2_PAIR_BYTES)
+                p_plain = max_stride - 1 if (max_stride >= 16 and (max_stride & 7) == 0) else max_stride
+                if p_plain >= 1:
+                    n_plain = min(end, p_plain * 2)
+                    if n_plain >= start:
+                        candidates.add(n_plain)
+                if max_stride >= 33:
+                    p_m8 = (max_stride - 17) & ~7
+                    if p_m8 >= 16:
+                        n_m8 = min(end, p_m8 * 2)
+                        if n_m8 >= start:
+                            candidates.add(n_m8)
+
+        for n in list(candidates):
+            p_m8 = ((n + 1) // 2) & ~7
+            if p_m8 >= 16:
+                for cand_n in (p_m8 * 2, p_m8 * 2 - 1):
+                    if start <= cand_n <= n:
+                        candidates.add(cand_n)
+
+        for n in candidates:
             size = _prepare_bytes(n)
+            stream = False
             if mr:
                 batch = _compute_mr_batch_heads(n * 32, heads, k, workers=workers, reserve_bytes=reserve,
-                                                max_total_ws_mb=limit, guarded=repair)
+                                                max_total_ws_mb=limit, guarded=repair,
+                                                saved_state_mr=saved_state_mr)
             else:
                 fit = (ceiling - fixed) // size
                 waves = (heads + workers - 1) // workers
-                stream = (not hierarchical and world <= 4 and fit >= min(heads, workers)
+                cp2_v2_fast = (
+                    world == 2 and not saved and not guarded and fit >= heads
+                    and heads * 2 > workers and heads % workers == 0
+                )
+                stream = (not hierarchical and not cp2_v2_fast and world <= 4 and fit >= min(heads, workers)
                           and (fit >= heads or waves <= 4 * (world - 1).bit_length())
                           and _stream_plan(n * 32, heads, workers, world, 0, saved)[0])
                 wave = hier and world == 2 * k and heads <= 4 * workers and not (training or saved)
@@ -403,6 +466,19 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
                     batch = 0
             if batch and fixed + batch * size <= ceiling:
                 peak = max(peak, fixed + batch * size)
+            if v2_common:
+                if batch and heads * 2 > workers:
+                    v2_ws = reserve + scratch + _v2_cache_3zone_workspace_bytes(batch, n, workers)
+                    if v2_ws <= ceiling:
+                        peak = max(peak, v2_ws)
+                r0_wave_heads = batch if (mr and 0 < batch < heads) else heads
+                r0_eligible = (
+                    not stream and (mr or heads % workers == 0)
+                    and r0_wave_heads > 0 and r0_wave_heads * 2 > workers
+                    and r0_wave_heads % workers == 0
+                )
+                if r0_eligible and r0_ws <= ceiling:
+                    peak = max(peak, r0_ws)
     return peak
 
 
@@ -698,26 +774,7 @@ class _ShmemState:
         dual_chassis = bool(getattr(session, "topology_info", {}).get("dual_chassis", False))
         dual_bridge = False
         mr_flags = 0
-        # Wave 65 Option B (layout-agnostic topology policy):
-        # Under default multiroot=None (auto) on single-node CP<=4, prefer FLAT Protocol::Stream
-        # whenever Stream is physically eligible (proven -10%..-18% faster than MR across Infer,
-        # Recompute, and TrainSaved for all 4 layouts). Explicit multiroot=True, mr_force=True,
-        # sticky MR (T<=64), CP8+, and all multi-node topologies stay on MR across all 4 layouts.
-        if (base_mode == 6 and mr_tree and getattr(session, "_mr_auto", False)
-                and not getattr(session, "_mr_force", False) and not sticky_width
-                and world <= 4 and world == k_local and fast_a5 and not self.force_fast
-                and span_all_ranks and batch.metadata.span_all_ranks_tolerant
-                and self.reuse_zero_tail):
-            can_stream = (save_training or not saved_chunks or
-                          (actual_heads % workers == 0))
-            if can_stream:
-                flat_guarded = dynamic or bool(saved_chunks)
-                flat_fit = _cache_capacity(tokens, workers, self.mix_reserve, max_ws_mb, flat_guarded, mr_heads=0)
-                flat_waves = (actual_heads + workers - 1) // workers
-                if (min(actual_heads, workers) <= flat_fit and
-                        (actual_heads <= flat_fit or flat_waves <= 4 * (world - 1).bit_length()) and
-                        _stream_plan(tokens, actual_heads, workers, world, self.l2_bytes, saved_chunks)[0]):
-                    base_mode = 2
+        saved_state_mr = False
         if base_mode == 6 and k_local <= world:
             # Bit 19 marks an explicit hierarchical plan.
             mr_flags = 1 << 19
@@ -744,11 +801,9 @@ class _ShmemState:
                 saved_state_mr = self.saved_mr_level >= 1 and (
                     intermediate or (self.saved_mr_level >= 2 and full)
                 )
-                if saved_state_mr and max_ws_mb is not None:
-                    max_ws_mb = min(max_ws_mb, _SAVED_MR_MB)
                 mr_batch_heads = sticky_width or _compute_mr_batch_heads(
                     tokens, actual_heads, k_local, workers=workers, reserve_bytes=self.mix_reserve,
-                    max_total_ws_mb=max_ws_mb, guarded=guarded,
+                    max_total_ws_mb=max_ws_mb, guarded=guarded, saved_state_mr=saved_state_mr,
                 )
                 if mr_batch_heads > 0:
                     mr_flags |= (mr_batch_heads & 0xFF) << 20
@@ -780,7 +835,8 @@ class _ShmemState:
         if base_mode == 6 and (not mr_active or mr_2w):
             guarded = True
         eff_fit = _cache_capacity(tokens, workers, self.mix_reserve, max_ws_mb, guarded,
-                                  mr_heads=actual_heads if mr_active else 0)
+                                  mr_heads=actual_heads if mr_active else 0,
+                                  saved_state_mr=saved_state_mr)
         full_cache_fits = actual_heads <= eff_fit
         stream_cache_fits = min(actual_heads, workers) <= eff_fit
         two_wave_cache_fits = min(actual_heads, 2 * workers) <= eff_fit
@@ -804,7 +860,15 @@ class _ShmemState:
                 # Saved inference uses whole, unsplit head waves only. Keep FastScan relay off.
                 can_stream = (save_training or not saved_chunks or
                               (fast_a5 and span_all_ranks and actual_heads % workers == 0))
-                if (can_stream and world <= 4 and not self.force_fast and stream_cache_fits and
+                # On dense CP2 (non-saved, static-math, V2Rank0Ring-eligible), keep _FAST so
+                # Rank 0 enters V2Rank0Ring and Rank 1 enters V2Cache3Zone; keep _STREAM for
+                # H=16/48, TRAIN_SAVED/INFER_H, dynamic math, or cache-overflow shapes.
+                cp2_v2_fast = (
+                    world == 2 and fast_a5 and span_all_ranks and full_cache_fits
+                    and not saved_chunks and not dynamic and not relative_scores
+                    and actual_heads * 2 > workers and actual_heads % workers == 0
+                )
+                if (can_stream and not cp2_v2_fast and world <= 4 and not self.force_fast and stream_cache_fits and
                         (full_cache_fits or waves <= 4 * (world - 1).bit_length())):
                     stream, half = _stream_plan(tokens, actual_heads, workers, world, self.l2_bytes, saved_chunks)
                     if stream:

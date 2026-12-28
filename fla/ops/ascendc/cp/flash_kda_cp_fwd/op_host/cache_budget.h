@@ -7,7 +7,7 @@
 namespace KcpShmem {
 constexpr uint64_t kTailScratchPerWorkerBytes = 448ULL << 10;
 constexpr uint32_t kFullMrMb = 5120U;
-constexpr uint32_t kSavedMrMb = 768;
+constexpr uint32_t kSavedMrAutoMb = 2560U;
 constexpr uint32_t kAutoCacheMb = 5120U;
 
 constexpr uint64_t PrepareBytesPerHead(uint32_t chunks)
@@ -18,12 +18,13 @@ constexpr uint64_t PrepareBytesPerHead(uint32_t chunks)
 struct CacheBudget {
     uint64_t limit;
     bool automatic;
+    uint64_t fullMrLimit;
 
     uint32_t fitHeads(uint64_t fixed, uint64_t perHead, uint32_t heads, uint32_t workers, bool mr) const
     {
         if (fixed > limit || !perHead) return 0;
         const auto fit = std::min<uint64_t>(heads, (limit - fixed) / perHead);
-        if (automatic && mr && fixed + heads * perHead > (uint64_t{kFullMrMb} << 20)) {
+        if (automatic && mr && fixed + heads * perHead > fullMrLimit) {
             return std::min<uint32_t>(workers, fit);
         }
         return static_cast<uint32_t>(fit);
@@ -31,11 +32,18 @@ struct CacheBudget {
 };
 
 // WirePlan validates explicit limits. Only code zero enables automatic sizing.
-// kSavedMrMb (768 MiB) caps strictly saved-state MR (TRAIN_SAVED / INFER_H); RECOMPUTE shares 5,120 MiB with INFER.
+// Automatic mode uses kSavedMrAutoMb (2,560 MiB) for saved-state MR (TRAIN_SAVED / INFER_H)
+// and kAutoCacheMb / kFullMrMb (5,120 MiB) for INFER / RECOMPUTE.
+// Explicit user max_cache_mb (> 0) is honored directly without silent downward clamping.
 constexpr CacheBudget ResolveCacheBudget(uint32_t mb, bool savedStateMr)
 {
-    if (!mb) return {uint64_t{kAutoCacheMb} << 20, true};
-    return {uint64_t{savedStateMr ? std::min(mb, kSavedMrMb) : mb} << 20, false};
+    if (!mb) {
+        const uint64_t autoLimit = uint64_t{savedStateMr ? kSavedMrAutoMb : kAutoCacheMb} << 20;
+        const uint64_t fullLimit = uint64_t{savedStateMr ? kSavedMrAutoMb : kFullMrMb} << 20;
+        return {autoLimit, true, fullLimit};
+    }
+    const uint64_t explicitLimit = uint64_t{mb} << 20;
+    return {explicitLimit, false, explicitLimit};
 }
 
 // Partial caches are safe only for wave schedules with enough ready slots.

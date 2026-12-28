@@ -32,7 +32,7 @@ int main() {
     static_assert((kFlagV2Rank0Ring & kFlagSwitchReset) == 0U);
     static_assert((kFlagV2Cache3Zone & kFlagV2Rank0Ring) == 0U);
     static_assert(kFullMrMb == 5120U);
-    static_assert(kSavedMrMb == 768U);
+    static_assert(kSavedMrAutoMb == 2560U);
     // H=64/128 T=32K & H=64 T=64K V2.1 3-Zone + 16 MiB mix reserve MUST fit inside 5120 MiB (CP4..CP64)
     static_assert((16ULL << 20) + V2Cache3ZoneWorkspaceBytes(64U, 1024U, 32U) <= (uint64_t{kFullMrMb} << 20));
     static_assert((16ULL << 20) + V2Cache3ZoneWorkspaceBytes(128U, 1024U, 32U) <= (uint64_t{kFullMrMb} << 20));
@@ -582,7 +582,7 @@ class TestWave71TrainRecompute(unittest.TestCase):
         self.assertIn("td->prepareCacheChunks = 0U;", tiling)
 
         sess = SESSION_PY.read_text()
-        self.assertIn("if mr and saved and limit is not None:", sess)
+        self.assertIn("saved_state_mr = mr and saved", sess)
         self.assertIn("saved_state_mr = self.saved_mr_level >= 1 and (", sess)
 
     def test_native_cache_budget_recompute_vs_saved_state(self):
@@ -596,14 +596,15 @@ class TestWave71TrainRecompute(unittest.TestCase):
             assert(ResolveCacheBudget(5120, false).limit == (5120ULL << 20));
             assert(ResolveCacheBudget(2560, false).limit == (2560ULL << 20));
             assert(ResolveCacheBudget(1280, false).limit == (1280ULL << 20));
-            // TRAIN_SAVED / INFER_H (savedStateMr=true) strictly capped at 768 MiB
-            assert(ResolveCacheBudget(5120, true).limit == (768ULL << 20));
-            assert(ResolveCacheBudget(2560, true).limit == (768ULL << 20));
-            assert(ResolveCacheBudget(1280, true).limit == (768ULL << 20));
+            // Explicit max_cache_mb (>0) is honored directly for TRAIN_SAVED / INFER_H (no silent 768 MiB clamp)
+            assert(ResolveCacheBudget(5120, true).limit == (5120ULL << 20));
+            assert(ResolveCacheBudget(2560, true).limit == (2560ULL << 20));
+            assert(ResolveCacheBudget(2048, true).limit == (2048ULL << 20));
+            assert(ResolveCacheBudget(1280, true).limit == (1280ULL << 20));
             assert(ResolveCacheBudget(512, true).limit == (512ULL << 20));
-            // Automatic mode (0) is 5120 MiB
+            // Automatic mode (0): 5120 MiB for INFER/RECOMPUTE, 2560 MiB for saved-state MR (TRAIN_SAVED / INFER_H)
             assert(ResolveCacheBudget(0, false).limit == (5120ULL << 20));
-            assert(ResolveCacheBudget(0, true).limit == (5120ULL << 20));
+            assert(ResolveCacheBudget(0, true).limit == (2560ULL << 20));
             // Rank0Ring workspace for H=64, W=32 is ~74.75 MiB (vs ~2.33 GiB PrepareCache at 32K!)
             const uint64_t r0 = V2Rank0RingWorkspaceBytes(64U, 32U);
             const uint64_t prep32k = 64ULL * PrepareBytesPerHead(1024U) + 32ULL * kTailScratchPerWorkerBytes;
@@ -784,7 +785,7 @@ class TestWave73BudgetAndL1Opt(unittest.TestCase):
     def test_h128_32k_and_h64_64k_single_batch_and_train_saved_768m_cap(self):
         self.assertEqual(shmem._FULL_MR_MB, 5120)
         self.assertEqual(shmem._AUTO_CACHE_MB, 5120)
-        self.assertEqual(shmem._SAVED_MR_MB, 768)
+        self.assertEqual(shmem._SAVED_MR_AUTO_MB, 2560)
 
         with _w73_patch.object(_w73_ascendc, "_stable", _W73NS(_nowait_allowed=lambda: False), create=True):
             state = shmem._ShmemState(
@@ -807,10 +808,22 @@ class TestWave73BudgetAndL1Opt(unittest.TestCase):
                 (128, 65536, False, False, False, 5120, shmem._RANGE, 64, 71),
                 # RECOMPUTE auto shares 5120 MiB -> H=128 T=32768 single batch bh=128
                 (128, 32768, True, False, False, None, shmem._RANGE, 128, 128),
-                # TRAIN_SAVED explicit 5120 MiB stays strictly capped at 768 MiB -> H=128 T=32768 bh=16
-                (128, 32768, True, True, False, 5120, shmem._RANGE, 16, 20),
-                # INFER_H explicit 5120 MiB stays strictly capped at 768 MiB -> H=64 T=32768 bh=16
-                (64, 32768, False, False, True, 5120, shmem._RANGE, 16, 20),
+                # Wave 74 [A-4]: TRAIN_SAVED / INFER_H auto uses 2560 MiB:
+                # H=64 T=16K / H=64 T=32K / H=128 T=16K stay single-batch full width;
+                # H=128 T=32K lands on bh=32 x 4 (1,167 MiB workspace); H=64/128 T=64K land on bh=32.
+                (64, 16384, True, True, False, None, shmem._RANGE, 64, 64),
+                (64, 32768, True, True, False, None, shmem._RANGE, 64, 64),
+                (128, 16384, True, True, False, None, shmem._RANGE, 128, 128),
+                (128, 32768, True, True, False, None, shmem._RANGE, 32, 32),
+                (64, 65536, True, True, False, None, shmem._RANGE, 32, 32),
+                (128, 65536, True, True, False, None, shmem._RANGE, 32, 32),
+                (64, 32768, False, False, True, None, shmem._RANGE, 64, 64),
+                (128, 32768, False, False, True, None, shmem._RANGE, 32, 32),
+                # Explicit max_cache_mb is honored directly without silent downward clamping:
+                (64, 16384, True, True, False, 2048, shmem._RANGE, 64, 64),
+                (128, 32768, True, True, False, 2048, shmem._RANGE, 32, 56),
+                (128, 32768, True, True, False, 5120, shmem._RANGE, 128, 128),
+                (64, 32768, False, False, True, 5120, shmem._RANGE, 64, 64),
             ]
             for h, t, st, dr, inter, mb, exp_algo, exp_bh, exp_fit in cases:
                 cp._auto_cache = mb is None
@@ -843,12 +856,13 @@ class TestWave73BudgetAndL1Opt(unittest.TestCase):
         int main() {
             static_assert(kFullMrMb == 5120U);
             static_assert(kAutoCacheMb == 5120U);
-            static_assert(kSavedMrMb == 768U);
+            static_assert(kSavedMrAutoMb == 2560U);
             constexpr uint64_t reserve = 16ULL << 20;
             constexpr uint64_t fixed32 = reserve + 32ULL * kTailScratchPerWorkerBytes;
+            constexpr uint64_t fixedSaved32 = fixed32 + 32ULL * (32ULL << 10);
             // H=128 T=32768 fits single-batch V1 & V2 inside 5120 MiB
             const auto autoB = ResolveCacheBudget(0, false);
-            assert(autoB.automatic && autoB.limit == (5120ULL << 20));
+            assert(autoB.automatic && autoB.limit == (5120ULL << 20) && autoB.fullMrLimit == (5120ULL << 20));
             assert(autoB.fitHeads(fixed32, PrepareBytesPerHead(1024U), 128U, 32U, true) == 128U);
             assert(reserve + V2Cache3ZoneWorkspaceBytes(128U, 1024U, 32U) <= autoB.limit);
             // H=64 T=65536 fits single-batch V1 & V2 inside 5120 MiB
@@ -858,9 +872,18 @@ class TestWave73BudgetAndL1Opt(unittest.TestCase):
             assert(autoB.fitHeads(fixed32, PrepareBytesPerHead(2048U), 128U, 32U, true) == 32U);
             const auto exp5120 = ResolveCacheBudget(5120U, false);
             assert(!exp5120.automatic && exp5120.fitHeads(fixed32, PrepareBytesPerHead(2048U), 128U, 32U, true) == 71U);
-            // TRAIN_SAVED / INFER_H strictly capped at 768 MiB
-            assert(ResolveCacheBudget(5120U, true).limit == (768ULL << 20));
-            assert(ResolveCacheBudget(768U, true).limit == (768ULL << 20));
+            // Wave 74 [A-4]: saved-state MR auto uses 2560 MiB; explicit max_cache_mb is honored directly
+            const auto autoSaved = ResolveCacheBudget(0U, true);
+            assert(autoSaved.automatic && autoSaved.limit == (2560ULL << 20) && autoSaved.fullMrLimit == (2560ULL << 20));
+            assert(autoSaved.fitHeads(fixedSaved32, PrepareBytesPerHead(512U), 64U, 32U, true) == 64U);
+            assert(autoSaved.fitHeads(fixedSaved32, PrepareBytesPerHead(1024U), 64U, 32U, true) == 64U);
+            assert(autoSaved.fitHeads(fixedSaved32, PrepareBytesPerHead(512U), 128U, 32U, true) == 128U);
+            assert(autoSaved.fitHeads(fixedSaved32, PrepareBytesPerHead(1024U), 128U, 32U, true) == 32U);
+            assert(autoSaved.fitHeads(fixedSaved32, PrepareBytesPerHead(2048U), 64U, 32U, true) == 32U);
+            assert(autoSaved.fitHeads(fixedSaved32, PrepareBytesPerHead(2048U), 128U, 32U, true) == 32U);
+            assert(ResolveCacheBudget(2048U, true).limit == (2048ULL << 20) && !ResolveCacheBudget(2048U, true).automatic);
+            assert(ResolveCacheBudget(5120U, true).limit == (5120ULL << 20) && !ResolveCacheBudget(5120U, true).automatic);
+            assert(ResolveCacheBudget(768U, true).limit == (768ULL << 20) && !ResolveCacheBudget(768U, true).automatic);
             std::puts("W73_NATIVE_5120M_OK");
             return 0;
         }

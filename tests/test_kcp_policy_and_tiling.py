@@ -672,11 +672,9 @@ class Wave45(unittest.TestCase):
                 self.assertEqual(sig[2], mr)
                 self.assertEqual(wire >> 50, mb - 1 if mb else 0)
                 workers = sig[22]
-                limit = mb
-                if saved_state and limit is not None:
-                    limit = min(limit, 768)
-                fit = min(heads, shmem._cache_capacity(tokens, workers, 16 << 20, limit, bool(chunks),
-                                                       mr_heads=heads if mr else 0))
+                fit = min(heads, shmem._cache_capacity(tokens, workers, 16 << 20, mb, bool(chunks),
+                                                       mr_heads=heads if mr else 0,
+                                                       saved_state_mr=saved_state and mr))
                 self.assertEqual(sig[13:16], tuple(fit >= min(heads, n) for n in (heads, workers, 2 * workers)))
                 width = (wire >> 20) & 255
                 self.assertEqual(width, sig[5])
@@ -717,8 +715,8 @@ class ForwardPlan(unittest.TestCase):
             64, ctx, save_training=False, disable_recompute=False, return_intermediate_states=False,
             safe_gate=True, lower_bound=-5., use_gate_in_kernel=True,
             use_qk_l2norm_in_kernel=True, use_beta_sigmoid_in_kernel=True)
-        # Wave 65 Option B: single-node CP4 auto (multiroot=None) prefers FLAT Stream when eligible.
-        self.assertEqual((protocol[0], protocol[2], (wire >> 37) & 0xF), (2, False, shmem._STREAM))
+        # Wave 74 [A-3]: single-node CP4 auto (multiroot=None) stays on MR (mode 6) for V2.2 speedups.
+        self.assertEqual((protocol[0], protocol[2], (wire >> 37) & 0xF), (6, True, shmem._NORMAL))
         self.assertEqual(boot.rounds, ["gather", "broadcast", "gather"])
         cp_mr = boot.create(multiroot=True)
         self.assertTrue(cp_mr._mr_tree)
@@ -776,22 +774,47 @@ class Memory(unittest.TestCase):
 
     def test_budget_transitions_and_coexistence(self):
         plan = self.estimate(t=131072)
-        self.assertEqual(self.estimate(t=32768)["workspace_bytes_est"], 2302 << 20)
-        self.assertEqual(self.estimate(t=65536)["workspace_bytes_est"], 4574 << 20)
+        # Wave 74 [A-8]: V2-aware estimator covers V2Cache3Zone (+17 pair stride + 920 KiB/worker)
+        # and V2Rank0Ring (90.75 MiB at W=32) whenever V2 routing is eligible.
+        v2_16k = (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(64, 512, 32)
+        v2_32k = (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(64, 1024, 32)
+        v2_64k = (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(64, 2048, 32)
+        self.assertEqual(self.estimate(t=16384)["workspace_bytes_est"], v2_16k)
+        self.assertEqual(self.estimate(t=32768)["workspace_bytes_est"], v2_32k)
+        self.assertEqual(self.estimate(t=65536)["workspace_bytes_est"], v2_64k)
         self.assertLessEqual(plan["workspace_bytes_est"], 5120 << 20)
-        self.assertGreaterEqual(plan["workspace_bytes_est"], 4574 << 20)
+        self.assertGreaterEqual(plan["workspace_bytes_est"], v2_64k)
         for cores, k, limit in [(32, 8, None), (22, 2, None), (24, 4, 512)]:
             fixed = (16 << 20) + cores * (448 << 10)
-            peak = fixed
+            ceiling = (limit or shmem._AUTO_CACHE_MB) << 20
+            peak = (16 << 20) + cores * (256 << 10)
+            r0_ws = (16 << 20) + shmem._v2_rank0_ring_workspace_bytes(64, cores)
             for chunks in range(1, 4097):
                 width = shmem._compute_mr_batch_heads(chunks * 32, 64, k, workers=cores, max_total_ws_mb=limit)
-                peak = max(peak, fixed + width * (chunks * 35328 + chunks // 2 * 2048))
+                if width and fixed + width * shmem._prepare_bytes(chunks) <= ceiling:
+                    peak = max(peak, fixed + width * shmem._prepare_bytes(chunks))
+                if width and 64 * 2 > cores:
+                    v2_ws = (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(width, chunks, cores)
+                    if v2_ws <= ceiling:
+                        peak = max(peak, v2_ws)
+                r0_wave = width if 0 < width < 64 else 64
+                if r0_wave > 0 and r0_wave * 2 > cores and r0_wave % cores == 0 and r0_ws <= ceiling:
+                    peak = max(peak, r0_ws)
             self.assertEqual(self.estimate(t=131072, aic_cores=cores, local_world_size=k,
                                            max_cache_mb=limit)["workspace_bytes_est"], peak)
-        self.assertEqual(self.estimate(t=16384)["workspace_bytes_est"], 1166 << 20)
-        for flags in (dict(safe_gate=False), dict(enable_training=True, disable_recompute=True),
+        # safe_gate=False (INFER FlexMath) is V2-eligible -> Rank0Ring peak = 16 + 1 + 74.75 = 91.75 MiB;
+        # TRAIN_SAVED / INFER_H use Sum64Em (V1 KcpCache32) -> 39.875 MiB.
+        self.assertEqual(self.estimate(safe_gate=False)["workspace_bytes_est"], int(91.75 * (1 << 20)))
+        for flags in (dict(enable_training=True, disable_recompute=True),
                       dict(return_intermediate_states=True)):
             self.assertEqual(self.estimate(**flags)["workspace_bytes_est"], int(39.875 * (1 << 20)))
+        # Concrete [A-8] under-estimation guards: T=1024 H=64, T=512 H=32 (CP2 Rank 0), T=32768 H=128
+        self.assertEqual(self.estimate(w=8, h=64, t=1024)["workspace_bytes_est"],
+                         (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(64, 32, 32))
+        self.assertEqual(self.estimate(w=2, h=32, t=512, exchange_mode="ptp_scan_em")["workspace_bytes_est"],
+                         (16 << 20) + shmem._v2_rank0_ring_workspace_bytes(32, 32))
+        self.assertEqual(self.estimate(w=8, h=128, t=32768)["workspace_bytes_est"],
+                         (16 << 20) + shmem._v2_cache_3zone_workspace_bytes(128, 1024, 32))
 
     def test_full_cache_stream_exceeds_ready_waves(self):
         plan = self.estimate(w=2, h=120, t=16384, aic_cores=24, return_intermediate_states=True)

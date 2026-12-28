@@ -58,10 +58,13 @@ static void CheckCacheBudget()
     const auto automatic = ResolveCacheBudget(0, false);
     const auto fixed = (16ULL << 20) + 32 * kTailScratchPerWorkerBytes;
     assert(automatic.automatic && automatic.limit == (5120ULL << 20));
-    assert(ResolveCacheBudget(0, true).automatic);
+    const auto autoSaved = ResolveCacheBudget(0, true);
+    assert(autoSaved.automatic && autoSaved.limit == (2560ULL << 20) && autoSaved.fullMrLimit == (2560ULL << 20));
     assert(!ResolveCacheBudget(5120, false).automatic);
     assert(ResolveCacheBudget(1280, false).limit == (1280ULL << 20));
-    assert(ResolveCacheBudget(1280, true).limit == (768ULL << 20));
+    assert(ResolveCacheBudget(1280, true).limit == (1280ULL << 20));
+    assert(ResolveCacheBudget(2048, true).limit == (2048ULL << 20));
+    assert(ResolveCacheBudget(5120, true).limit == (5120ULL << 20));
     for (unsigned t : {4096, 8192, 16384, 32768, 65536, 131072, 262144}) {
         const auto bytes = PrepareBytesPerHead(t / 32);
         const auto fit = automatic.fitHeads(fixed, bytes, 64, 32, true);

@@ -144,13 +144,15 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                         for lay, res in zip(LAYOUTS[1:], results[1:]):
                             self.assertEqual(res, ref, f"layout {lay} diverged from layout 0")
 
-    def test_option_b_cp4_auto_prefers_flat_stream_when_eligible(self):
+    def test_cp4_auto_stays_on_mr_across_all_save_policies_and_layouts(self):
+        # Wave 74 [A-3]: Wave 65 Option B pre-V2.2 Stream override removed; default single-node CP4
+        # stays on MR (mode 6) across Infer, InferH, Recompute, RecomputeDyn, and TrainSaved.
         expected_keys = {
-            "Infer": 16,
-            "InferH": 18,
-            "Recompute": 19,
-            "RecomputeDyn": 20,
-            "TrainSaved": 21,
+            "Infer": 0,
+            "InferH": 12,
+            "Recompute": 13,
+            "RecomputeDyn": 14,
+            "TrainSaved": 15,
         }
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
             state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)
@@ -164,10 +166,52 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                                 save_training=tr, disable_recompute=dr,
                                 return_intermediate_states=ris, safe_gate=sg, lower_bound=lb,
                             )
-                            self.assertEqual(proto[0], 2)
-                            self.assertFalse(proto[2])
-                            self.assertEqual((wire >> 37) & 0xF, shmem._STREAM)
+                            self.assertEqual(proto[0], 6)
+                            self.assertTrue(proto[2])
                             self.assertEqual(kid, expected_keys[sp_name])
+
+    def test_cp2_dense_v2_aware_fast_vs_stream_routing(self):
+        # Wave 74 [A-3]: Dense CP2 uses _FAST (unlocking Rank0Ring + Cache3Zone) when V2Rank0Ring-eligible
+        # (non-saved, static math, H*2 > workers and H % workers == 0), and keeps _STREAM for H=16/48,
+        # TRAIN_SAVED, INFER_H, and dynamic math.
+        with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
+            state, cp = _make_state_and_session(world=2, k_local=2, heads=128, mr_tree=True, mr_auto=True)
+            cu = (0, 16384 * 2)
+            # H=28, 32, 64, 96, 128 Infer & Recompute -> _FAST
+            for h in (28, 32, 64, 96, 128):
+                for tr in (False, True):
+                    with self.subTest(case="cp2_v2_fast", h=h, train=tr):
+                        wire, _, proto, kid = _resolve(
+                            state, cp, cu, heads=h, layout=0,
+                            save_training=tr, batch_exchange_mode=2,
+                        )
+                        self.assertEqual((proto[0], proto[2], (wire >> 37) & 0xF), (2, False, shmem._FAST))
+                        self.assertEqual(kid, 19 if tr else 16)
+            # H=16 (SubWave W=32 -> 16*2 == 32, not > W) & H=48 (48 % 32 != 0) -> _STREAM
+            for h in (16, 48):
+                with self.subTest(case="cp2_stream_keep", h=h):
+                    wire, _, proto, kid = _resolve(
+                        state, cp, cu, heads=h, layout=0, batch_exchange_mode=2,
+                    )
+                    self.assertEqual((proto[0], proto[2], (wire >> 37) & 0xF), (2, False, shmem._STREAM))
+                    self.assertEqual(kid, 16)
+            # TRAIN_SAVED & INFER_H on H=64 -> keep _STREAM
+            for tr, dr, ris, exp_key in ((True, True, False, 21), (False, False, True, 18)):
+                with self.subTest(case="cp2_saved_stream", exp_key=exp_key):
+                    wire, _, proto, kid = _resolve(
+                        state, cp, cu, heads=64, layout=0,
+                        save_training=tr, disable_recompute=dr,
+                        return_intermediate_states=ris, batch_exchange_mode=2,
+                    )
+                    self.assertEqual((proto[0], proto[2], (wire >> 37) & 0xF), (2, False, shmem._STREAM))
+                    self.assertEqual(kid, exp_key)
+            # Dynamic math on H=64 -> keep _STREAM
+            wire, _, proto, kid = _resolve(
+                state, cp, cu, heads=64, layout=0,
+                safe_gate=False, lower_bound=0.0, batch_exchange_mode=2,
+            )
+            self.assertEqual((proto[0], proto[2], (wire >> 37) & 0xF), (2, False, shmem._STREAM))
+            self.assertEqual(kid, 17)
 
     def test_option_b_cp4_auto_keeps_mr_when_stream_ineligible(self):
         # Cases where Stream cannot activate on single-node CP4 auto:
@@ -286,24 +330,24 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                 use_beta_sigmoid_in_kernel=True,
             )
             w1, _, p1, _ = state._batch_protocol(batch, 64, **kw)
-            self.assertEqual((p1[0], p1[2], (w1 >> 37) & 0xF), (2, False, shmem._STREAM))
+            self.assertEqual((p1[0], p1[2]), (6, True))
 
-            # Flip _mr_auto=False on same batch -> must miss cache and select MR (K13)
+            # Flip _mr_auto=False on same batch -> distinct cache key, stays MR (K13)
             cp._mr_auto = False
             w2, _, p2, _ = state._batch_protocol(batch, 64, **kw)
             self.assertEqual((p2[0], p2[2]), (6, True))
-            self.assertNotEqual(w2, w1)
+            self.assertEqual(w2, w1)
 
-            # Flip _mr_auto=True, _mr_force=True on same batch -> must miss cache and select MR
+            # Flip _mr_auto=True, _mr_force=True on same batch -> distinct cache key, stays MR
             cp._mr_auto = True
             cp._mr_force = True
             w3, _, p3, _ = state._batch_protocol(batch, 64, **kw)
             self.assertEqual((p3[0], p3[2]), (6, True))
 
-            # Flip _mr_force=False back -> must hit/resolve FLAT Stream again
+            # Flip _mr_force=False back -> cache hit with identical MR wire
             cp._mr_force = False
             w4, _, p4, _ = state._batch_protocol(batch, 64, **kw)
-            self.assertEqual((p4[0], p4[2], (w4 >> 37) & 0xF), (2, False, shmem._STREAM))
+            self.assertEqual((p4[0], p4[2]), (6, True))
             self.assertEqual(w4, w1)
             self.assertEqual(len(batch._protocol_cache), 3)
 
@@ -342,11 +386,16 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                 self.assertTrue(p[2])
                 rows.append(f"{w} 64 16384 {int((tr and dr) or ris)} {int(dr or ris)}\n")
                 expected.append(f"{p[5]} {p[5]}")
-            # 2) CP4 auto TND (layout=2) Recompute at T=16384 -> FLAT Stream (non-MR, width=0)
+            # 2) CP4 auto TND (layout=2) Recompute at T=16384 -> MR (Key 13); explicit ptp_scan_em -> FLAT Stream
             s4, cp4 = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)
             w4, _, p4, _ = _resolve(s4, cp4, (0, 16384 * 4), heads=64, layout=2, save_training=True)
-            self.assertEqual((p4[0], p4[2], (w4 >> 37) & 0xF), (2, False, shmem._STREAM))
-            rows.append(f"{w4} 64 16384 1 0\n")
+            self.assertEqual((p4[0], p4[2]), (6, True))
+            rows.append(f"{w4} 64 16384 0 0\n")
+            expected.append("64 64")
+            s4s, cp4s = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=False, exchange_mode=2)
+            w4s, _, p4s, _ = _resolve(s4s, cp4s, (0, 16384 * 4), heads=64, layout=2, save_training=True)
+            self.assertEqual((p4s[0], p4s[2], (w4s >> 37) & 0xF), (2, False, shmem._STREAM))
+            rows.append(f"{w4s} 64 16384 0 0\n")
             expected.append("64 64")
 
         with tempfile.TemporaryDirectory() as tmp:

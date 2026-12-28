@@ -4,11 +4,11 @@
 
 > **硬件排障与环境注解**：集群节点 `177.31.24.1`（NPU 0/1 Critical 退化硬件，曾在历史 CP32 归档日志中诱发单次 `173.0 ms` 尾延迟异常，健康节点同构复测为 `5.09–5.16 ms`）已从所有性能与精度基线中剔除。多网卡 950DT 节点使用 `torchrun` 运行时需显式设置 `GLOO_SOCKET_IFNAME=data0.172`，确保 `sess.close()` 在 `~2 s` 内退出。
 
-## 1. 静态门禁、CPU 契约与二进制质量（Wave 73–75）
+## 1. 静态门禁、CPU 契约与二进制质量（Wave 73–76）
 
 | 验证门禁 | 覆盖范围与关键指标 | 结果 |
 | --- | --- | --- |
-| CPU 单元与契约测试 | `python3 -m unittest discover -s tests -t tests -p 'test_kcp_*.py'`（`200/200`）：覆盖 23-Key Host/Device 单源编译期锁、6,300+ 组 C++/Python `ResolveCacheBudget` 预算对照、V2-aware 内存估算暴力扫对齐、CP2/CP4/CP8..CP64 路由契约、ABI v6 / `PROTOCOL_WORDS=27` / `UDMA QP=1` / `KCP_L1_OPT4_UDMA_MQP_BATCH=0` / 唯一 env `FLA_NPU_KCP_TRACE_KEY`、C++ 同进程 `lastTransport` (`11003`) 拦截、线程安全 `close()`/`check_completion()`、`CMakeLists.txt`+`cmake/func.cmake` `arch35_v2/` 打包闭环、`build_op.sh` 23-Key 校验、`vintlv` 蝶形转置与零拷贝契约及文档卫生检查 | **200/200 PASS** |
+| CPU 单元与契约测试 | `python3 -m unittest discover -s tests -t tests -p 'test_kcp_*.py'`（`204/204`）：覆盖 23-Key Host/Device 单源编译期锁、6,300+ 组 C++/Python `ResolveCacheBudget` 预算对照、V2-aware 内存估算暴力扫对齐、CP2/CP4/CP8..CP64 路由契约、ABI v6 / `PROTOCOL_WORDS=27` / `UDMA QP=1` / `kBootstrapSeconds=120` / `KCP_L1_OPT4_UDMA_MQP_BATCH=0` / 唯一 env `FLA_NPU_KCP_TRACE_KEY`、C++ 同进程 `lastTransport` (`11003`) 拦截与 `InitializeShmem` UDMA/RoCE/`status -3` 诊断契约、线程安全 `close()`/`check_completion()`、`CMakeLists.txt`+`cmake/func.cmake` `arch35_v2/` 打包闭环、`build_op.sh` 23-Key 校验、`vintlv` 蝶形转置与零拷贝契约及文档卫生检查 | **204/204 PASS** |
 | 4/4 Release Fatbin 二进制检查 | 全部 4 个 `(gate, beta)` dtype 组合（FP32/BF16）fatbin 经 `llvm-objdump` / `nm` 审计：`WEAK_KCPV2_SYMS = 0`、`CROSS_ROLE_CALLS = 0`、`AIV_AIC_INSNS = 0`、`UNDEF = 0`、`AIC_AIV = 0`、`SP_5151_5951 = 0/0`、`SP_ST/LD = 0/0`、`V2_HOT_CALL = 0`、`vec_x30 = 0/0`、`V2_FUNCS 160 == 160`、`V2_PREP_AIV 70 == 70`、`SYNC_MTE3_V = 0`、`WHOLE_OBJ_VLOOP = 0`、Wave 75 净缩减 `.text = -338,356 B`（`-330.4 KiB`）、wheel OPP 源码 `arch35_v2/` `10` 个头文件 `0` 悬空 `#include` | **4/4 PASS** |
 | 4-Tool `mssanitizer`（单卡 + 4-Rank 真实 SHMEM） | `memcheck` / `racecheck` / `initcheck --initcheck-address-space=all` / `synccheck`：22 用例 × 4 工具 = `88/88`（覆盖 `K15 svf1` Dense/Packed、`K15 svf0`、`K12 svf1`、`K18 svf0/svf1`、`K13 Chunked`、`K22 2Wave r4/r2`、`K00 MR`、`K01/K06/K17`、`a93f29a5` BF16 gate/beta、GVA、非连续 strided 视图、B2 `SwitchResetPrologue`）+ 4-Rank 真实 SHMEM MTE `K00 <-> K15` B2 协议切换 55/55 已完成 `FlashKdaCpFwd` 核实例零报错 | **88/88 + Live 4-Rank 0 ERROR** |
 | 23-Key 冻结 ATK + 扩展 FP64 精度矩阵 | `70/70` 官方冻结 ATK（`63/63` CP<=4 + `7/7` CP8，Keys `0..22` 全覆盖、`worst_det = 0.0`）+ `8/8` Long-`T=4096` FP64（`out_rel <= 0.00470, st_rel <= 0.00371, h_rel <= 0.00377`）+ `7/7` CP8 4-Node `lw=2`（`mr_radix4`/`Chunked`/`2Wave`/`svf1`）FP64（`out_max <= 0.000659, det = 0.0`） | **85/85 PASS (`det = 0.0`)** |
@@ -72,7 +72,16 @@
    - **多卡 / 长序列 FP64 精度**：CP8 4-Node `lw=2`（`mr_radix4` `K00`、`Chunked` `K13`、`2Wave r4/r2` `K22`、`svf1` `K15/K12/K18`）`7/7 PASS`（`out_max <= 0.000659, st_max <= 0.006343, h_max <= 0.007055, det = 0.0`）；CP4 Long-`T=4096` 8 路由（`K00/K13/K15 svf1/K12 svf1/K16/K18 svf0/K18 svf1/K22`）`8/8 PASS`（`out_rel <= 0.00470, st_rel <= 0.00371, h_rel <= 0.00377, det = 0.0`）。
    - **实卡 4-Tool `mssanitizer`**：`88/88 PASS`（`22` 用例 × `memcheck`/`racecheck`/`initcheck --initcheck-address-space=all`/`synccheck`，`0 ERROR`），首次覆盖静态数学键（`K01`/`K06`）、`K17`、`a93f29a5` BF16 gate/beta fatbin、GVA（`qkGroup > 1`）、非连续 strided 视图（`useInputStrides=1`）及 B2 `SwitchResetPrologue`；实卡 4-Rank 真实 SHMEM MTE `K00 <-> K15 svf1 <-> K15 svf0` 切换验证原生 `5/5 PASS`，全部 4 工具下 55/55 已完成 `FlashKdaCpFwd` 核实例均报告 **`No error detected`（`0 ERROR`）**。
 
+### 2.5 Wave 76 SHMEM 1.7.0 50 组握手拆解、主机超时加固与诊断验收（纯 Host 变更，4/4 Fatbin 字节零变更）
+
+1. **50 组 C 级 `LD_PRELOAD` + `SHMEM_LOG_LEVEL=DEBUG` 实硅握手拆解（`177.31.21.1 + 177.31.23.1`，`P = 2/4/8/16`, `QP = 1/2/4`, `H = 16/64/128`）**：
+   - **`MTE` / `SDMA` 零 UDMA 建链税**：完全绕过 `WaitHcommChannelReady`，在 `P = 2..16` 维持 **`33–130 ms` Cold / `27–55 ms` Warm**；对称堆大小控制实验（`H = 16/64/128`，`9 -> 72 MiB`，`8×`）曲线完全平坦（`aclshmem_malloc` `0.2–0.3 ms`）。
+   - **稳态线性扩展律（`WaitHcommChannelReady`）**：全连接 `UDMA` / `MTE-UDMA` 中 `aclshmemx_init_attr` 占 `open_total` 的 `95.8%–99.8%`，稳态严格服从 `T_warm = 337.8 + 88.62 * C ms`（`C = (P - 1) * QP`，`R^2 = 0.9955`，`RMSE = 56.2 ms`；锚定归档 `CP32` 的 `QP = 1` 拟合为 `276.8 + 100.19 * (P - 1) ms`，`R^2 = 0.99982`，`RMSE = 14.6 ms`），干净 `CP64 QP=1`（`4,032 QPs`）基线为 `5.92–6.59 s` Warm / `8.66–9.19 s` Cold。
+   - **冷启动 `HcommEndpointCreate` 与缺失 `/etc/hccl_rootinfo.json` DCMI 回退根因**：进程首次 `HcommEndpointCreate` 固定消耗 **`+1.31–1.35 s`**（`P = 16` 8 进程竞争尾延最高 `5.53 s`），暖态骤降 `~240×` 至 **`5.5 ms`**；缺失 `/etc/hccl_rootinfo.json` 触发 `topo_reader.cpp:199`（`topo_addr_info_get`）DCMI ioctl 回退，在多机并发启动时造成 **`+11.6–11.9 s`** 卡顿，叠加 `O(P^2)` 竞争引发 `24–38+ s` `CP64` 尖刺并击穿旧 `30 s` 超时。
+2. **Wave 76 纯 Host 加固与契约闭环**：
+   - 零设备核改动（`op_kernel/`、`op_host/` 零变更，4/4 `FlashKdaCpFwd_*.o` fatbin 与 Wave 75 100% 字节一致）；`shmem_session_common.cpp` 将 `kBootstrapSeconds` 提升至 **`120 s`**（锁死 `UDMA QP = 1` 与 `120,000 ms` 流排空超时）；`session_api.cpp` 对 UDMA/RoCE 传输或 `status -3`（`ACLSHMEM_SMEM_ERROR`）的 `InitializeShmem` 失败补充 `/etc/hccl_rootinfo.json` 与 `HcommEndpointCreate`/`errcode:11003` 排障指引；`session.py` 在 `world_size >= 64` 同时覆盖 `udma` 与 `mte-udma` 告警。
+
 ## 3. 已知边界与外部依赖跟踪
 
-- **SHMEM 1.7.0 `CP64` UDMA 建链**：全连接 `4,032 QPs` 超出 `30 s` bootstrap 超时（已加 `RuntimeWarning` 提示在全互联 SuperPoD 选用 `engine="mte"`），待上游 SHMEM 稀疏 peer API 落地后开放。
+- **SHMEM 1.7.0 `CP64` UDMA 建链与 `/etc/hccl_rootinfo.json`**：Wave 76 已将 `kBootstrapSeconds` 提升至 `120 s`（锁死 `QP = 1`）并覆盖 `udma`/`mte-udma` `RuntimeWarning`；生产容器需挂载/预置 `/etc/hccl_rootinfo.json` 以消除 `+11.6–11.9 s` DCMI 回退（单框全互联 SuperPoD 优先使用 `engine="mte"`），待上游 SHMEM 1.7.0 稀疏 peer UDMA 树落地后可将 `CP64` QP 数从 `4,032 -> 236` 进一步压缩建链耗时。
 - **CANN 9.3 `mssanitizer` 多进程 SHMEM 运行时限制**：在多卡 `torchrun` + 真实 SHMEM 下，`FlashKdaCpFwd` 算子核本身在全部 4 工具中均为 `0 ERROR`，但 `memcheck` 会将 `libshmem.so` 自身绕过 `aclrtMalloc` 映射的对称堆初始化（`code in <unknown>`）误报为未登记地址写入，`initcheck` 在 PyTorch 辅助 `ReduceAll` 核上存在框架侧告警；因此完整 4 工具回归门禁采用 `sim_runner` 单卡隔离（`88/88`）叠加多卡真实 SHMEM 核级审计（`0 ERROR`）与原生压力测试。

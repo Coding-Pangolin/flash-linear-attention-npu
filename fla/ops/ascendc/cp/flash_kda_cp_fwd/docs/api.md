@@ -134,7 +134,7 @@ share the unified ABI v6 Log-Slot SHMEM window layout.
 Transport choices are `auto`, `mte`, `udma`, `rdma`, `mte-roce`, `sdma`,
 `mte-udma`, and `mte-sdma`. `auto` selects `mte` when every host has a confirmed
 SuperPoD identity in the same chassis, and `mte-udma` otherwise. On Ascend 950,
-`shmem_session_common.cpp` locks `aclshmemx_set_qp_num(ACLSHMEM_DATA_OP_UDMA, 1U)` (`UDMA QP = 1`).
+`shmem_session_common.cpp` locks `aclshmemx_set_qp_num(ACLSHMEM_DATA_OP_UDMA, 1U)` (`UDMA QP = 1`) and sets `kBootstrapSeconds = 120` (aligning with ACLSHMEM's `120 s` channel-poll timeout and KCP's `120,000 ms` stream drain timeout).
 
 - **Same-process transport switch guard (`errcode:11003`)**: CANN `libhcomm.so`
   aborts the ACL runtime (`errcode:11003` -> `507018`) if `aclshmemx_init_attr`
@@ -143,11 +143,32 @@ SuperPoD identity in the same chassis, and `mte-udma` otherwise. On Ascend 950,
   `kcp_host_create()` **before** calling `aclshmemx_init_attr` and **without**
   poisoning the ACL runtime, preserving subsequent sessions on the original
   transport. Start a fresh worker process to switch transports.
-- **SHMEM 1.7.0 `CP>=64` UDMA `O(P^2)` QP limit**: SHMEM 1.7.0 `UdmaTransportManager`
-  creates full-mesh `P * (P - 1)` QPs (`4,032 QPs` at `CP64`), exceeding the `30 s`
-  bootstrap timeout. `create_flash_kda_cp_session` emits a `RuntimeWarning` when
-  `mte-udma` is selected at `world_size >= 64`; use `engine="mte"` on full-mesh
-  SuperPoD topologies (verified up to `CP64` at `98.7–98.9%` weak scaling).
+- **SHMEM 1.7.0 `UDMA` / `MTE-UDMA` handshake scaling & `/etc/hccl_rootinfo.json`**:
+  Controlled 50-group Ascend 950DT measurements (`P = 2..16`, `QP = 1..4`, anchored
+  on `CP32`) show `aclshmemx_init_attr` accounts for `95.8–99.8%` of `UDMA` / `MTE-UDMA`
+  open latency (whereas `MTE` / `SDMA` bypass `WaitHcommChannelReady` and stay at
+  `33–130 ms` cold / `27–55 ms` warm, independent of heap size across `H = 16/64/128`):
+  - **Linear channel scaling (`WaitHcommChannelReady`)**: warm init follows
+    `T_warm(C) = 337.8 + 88.62 * C ms` with `C = (P - 1) * QP` per rank (`R^2 = 0.9955`;
+    `QP = 1` fit anchored on `CP32`: `276.8 + 100.19 * (P - 1) ms`, `R^2 = 0.99982`),
+    giving a clean `CP64 QP=1` (`4,032` cluster QPs) baseline of `~5.9–6.6 s` warm /
+    `~8.7–9.2 s` cold.
+  - **Cold first-call `HcommEndpointCreate` tax**: `+1.31–1.35 s` on `P = 8` (up to
+    `5.53 s` straggler tail under 8-proc/node contention on `P = 16`), dropping `~240×`
+    to `5.5 ms` on subsequent EIDs and warm re-opens.
+  - **Missing `/etc/hccl_rootinfo.json` DCMI fallback**: absent `/etc/hccl_rootinfo.json`
+    triggers `topo_reader.cpp:199` (`topo_addr_info_get`), stalling `+11.6–11.9 s` under
+    multi-node concurrent launch and causing `24–38+ s` `CP64` spikes that breached the
+    former `30 s` timeout.
+  - **Wave 76 mitigations**: `shmem_session_common.cpp` raises `kBootstrapSeconds` to
+    `120 s` (keeping `UDMA QP = 1` locked); `session_api.cpp` enriches `InitializeShmem`
+    failures on UDMA/RoCE transports or `status -3` (`ACLSHMEM_SMEM_ERROR`) with
+    `/etc/hccl_rootinfo.json` and `HcommEndpointCreate`/`errcode:11003` log guidance;
+    `create_flash_kda_cp_session` emits a `RuntimeWarning` for both `udma` and `mte-udma`
+    at `world_size >= 64`. In production, provision/mount `/etc/hccl_rootinfo.json`
+    read-only into containers, or use `engine="mte"` on single-chassis SuperPoD
+    topologies (verified up to `CP64` at `98.7–98.9%` weak scaling). Future upstream
+    SHMEM 1.7.0 sparse-peer UDMA tree support will shrink `CP64` QPs from `4,032 -> 236`.
 
 ### Window switching, initial state, caches & gate options
 

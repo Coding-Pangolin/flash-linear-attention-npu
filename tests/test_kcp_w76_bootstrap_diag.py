@@ -90,5 +90,20 @@ class TestWave76BootstrapAndDiagnostics(unittest.TestCase):
         mte_rec = run_create("mte")
         self.assertEqual([w for w in mte_rec if "O(P^2)" in str(w.message)], [])
 
+    def test_docs_record_w76_handshake_scaling_and_rootinfo_mitigation(self) -> None:
+        api_doc = (OP_DOCS / "api.md").read_text(encoding="utf-8")
+        val_doc = (OP_DOCS / "validation.md").read_text(encoding="utf-8")
+        for name, text in (("api.md", api_doc), ("validation.md", val_doc)):
+            for token in (
+                "120",
+                "/etc/hccl_rootinfo.json",
+                "337.8 + 88.62",
+                "HcommEndpointCreate",
+                "WaitHcommChannelReady",
+                "4,032 -> 236",
+            ):
+                self.assertIn(token, text, f"missing {token!r} in {name}")
+
+
 if __name__ == "__main__":
     unittest.main()

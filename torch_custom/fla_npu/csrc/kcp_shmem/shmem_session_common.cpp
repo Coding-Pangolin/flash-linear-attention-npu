@@ -8,7 +8,10 @@
 #include "shmem.h"
 
 namespace {
-constexpr uint32_t kBootstrapSeconds = 30;
+// CP64 full-mesh UDMA (QP=1) baseline (~6-9s) + cold HcommEndpointCreate tail
+// + missing /etc/hccl_rootinfo.json DCMI fallback (+11.6-11.9s) can exceed 30s;
+// align with ACLSHMEM 120s poll timeout while keeping UDMA QP=1 locked.
+constexpr uint32_t kBootstrapSeconds = 120;
 }
 
 extern "C" int kcp_shmem_uid(uint8_t* bytes, size_t capacity)

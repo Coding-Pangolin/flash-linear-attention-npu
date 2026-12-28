@@ -27,6 +27,7 @@ using namespace KcpShmem;
 constexpr int kArgumentError = -100;
 constexpr int kStateError = -101;
 constexpr int kInternalError = -102;
+constexpr int kShmemSmemError = -3;  // ACLSHMEM_SMEM_ERROR
 
 struct Window {
     uint8_t* arena = nullptr;
@@ -180,8 +181,16 @@ extern "C" int kcp_host_create(const KcpHostConfig* config, const int64_t* rankT
         // exits if initialization fails. Entering another collective is unsafe.
         poisoned = true;
         const auto pe = session.rankToPe[c.rank];
-        auto rc = Status("initialize SHMEM", InitializeShmem(
-            uid, uidSize, pe, c.world, c.transport, plan.heap_bytes));
+        const auto initRc = InitializeShmem(
+            uid, uidSize, pe, c.world, c.transport, plan.heap_bytes);
+        const bool udmaOrRoce = c.transport == 0U || c.transport == 2U ||
+            c.transport == 3U || c.transport == 5U;
+        const char* initPhase = (udmaOrRoce || initRc == kShmemSmemError)
+            ? "initialize SHMEM (check /etc/hccl_rootinfo.json to avoid ~12s DCMI fallback, "
+              "inspect plog/shmem logs for HcommEndpointCreate/errcode:11003 or bootstrap timeout, "
+              "and restart workers)"
+            : "initialize SHMEM";
+        auto rc = Status(initPhase, initRc);
         if (rc) {
             return rc;
         }

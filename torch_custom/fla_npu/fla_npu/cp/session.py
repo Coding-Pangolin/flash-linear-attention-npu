@@ -1448,12 +1448,14 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         raise ValueError("KCP SHMEM needs distinct physical devices")
     if transport == 1 and not single_host and not same_chassis:
         raise ValueError("multi-node MTE requires a confirmed shared chassis")
-    if transport == 5 and world >= 64:
+    if transport in (0, 5) and world >= 64:
         import warnings
+        engine_label = "udma" if transport == 0 else "mte-udma"
         warnings.warn(
-            f"KCP engine='mte-udma' at world_size={world}: SHMEM 1.7.0 creates O(P^2) UDMA QPs "
-            f"({world * (world - 1)} QPs), which can exceed the 30s bootstrap timeout at CP>=64; "
-            "use engine='mte' on full-mesh SuperPoD topologies",
+            f"KCP engine='{engine_label}' at world_size={world}: SHMEM 1.7.0 full-mesh UDMA creates "
+            f"O(P^2) QPs ({world * (world - 1)} QPs, scaling as ~338 + 88.6*(P-1) ms, ~6-9s at CP64) "
+            "and missing /etc/hccl_rootinfo.json adds ~12s DCMI stall; "
+            "provision /etc/hccl_rootinfo.json or use engine='mte' on single-chassis SuperPoD",
             RuntimeWarning,
             stacklevel=2,
         )

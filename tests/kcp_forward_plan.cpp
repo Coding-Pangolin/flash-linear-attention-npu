@@ -13,7 +13,7 @@ struct Platform { NpuArch GetCurNpuArch() { return arch; } };
 Platform GetCurrentPlatformInfo() { return {}; }
 }
 static unsigned long heap, windowBytes;
-static int drained, completion, streamError, copyError, failWrite, writes, initShmemCalls;
+static int drained, completion, streamError, copyError, failWrite, writes, initShmemCalls, initShmemError;
 static int actualPe = 2, actualWorld = 4;
 int aclshmem_my_pe() { return actualPe; }
 int aclshmem_n_pes() { return actualWorld; }
@@ -35,7 +35,7 @@ int aclrtFree(void*) { return 0; }
 int KcpShmem::InitializeShmem(const uint8_t*, size_t, uint32_t, uint32_t, uint32_t, uint64_t bytes) {
     ++initShmemCalls;
     heap = bytes;
-    return 0;
+    return initShmemError;
 }
 extern "C" int kcp_shmem_uid(uint8_t*, size_t) { return 0; }
 extern "C" int kcp_shmem_drain(aclrtStream) { ++drained; return streamError; }
@@ -173,5 +173,46 @@ int main() {
         assert(std::strstr(kcp_host_last_error(), "SHMEM PE or world size mismatch"));
         active.reset();
         poisoned = false;
+    }
+
+    // Wave 76: InitializeShmem diagnostic context on UDMA/RoCE transports or status -3
+    // (ACLSHMEM_SMEM_ERROR), while preserving compact message on other non-UDMA errors.
+    {
+        actualPe = 2;
+        actualWorld = 4;
+        initShmemError = -1;
+        assert(kcp_host_create(&c, peers, uid, sizeof(uid), &id) == -1);
+        assert(id == 0 && poisoned);
+        assert(std::strcmp(kcp_host_last_error(), "initialize SHMEM (status -1)") == 0);
+        active.reset();
+        poisoned = false;
+
+        initShmemError = -3;
+        assert(kcp_host_create(&c, peers, uid, sizeof(uid), &id) == -3);
+        assert(id == 0 && poisoned);
+        assert(std::strncmp(kcp_host_last_error(), "initialize SHMEM (", 18) == 0);
+        assert(std::strstr(kcp_host_last_error(), "/etc/hccl_rootinfo.json") != nullptr);
+        assert(std::strstr(kcp_host_last_error(), "HcommEndpointCreate") != nullptr);
+        assert(std::strstr(kcp_host_last_error(), "errcode:11003") != nullptr);
+        assert(std::strstr(kcp_host_last_error(), "(status -3)") != nullptr);
+        active.reset();
+        poisoned = false;
+
+        lastTransport.reset();
+        initShmemError = -2;
+        for (uint32_t tr : {0U, 2U, 3U, 5U}) {
+            KcpHostConfig cfg = c;
+            cfg.transport = tr;
+            assert(kcp_host_create(&cfg, peers, uid, sizeof(uid), &id) == -2);
+            assert(id == 0 && poisoned && !lastTransport.has_value());
+            assert(std::strncmp(kcp_host_last_error(), "initialize SHMEM (", 18) == 0);
+            assert(std::strstr(kcp_host_last_error(), "/etc/hccl_rootinfo.json") != nullptr);
+            assert(std::strstr(kcp_host_last_error(), "HcommEndpointCreate") != nullptr);
+            assert(std::strstr(kcp_host_last_error(), "errcode:11003") != nullptr);
+            assert(std::strstr(kcp_host_last_error(), "(status -2)") != nullptr);
+            active.reset();
+            poisoned = false;
+        }
+        initShmemError = 0;
     }
 }

@@ -589,12 +589,12 @@ validate_backend_environment()
 _prepare_direct_runtime(raise_on_error=False)
 
 from ...cp import (
-    FlashKdaCpContext, FlashKdaCpFwdResult, FlashKdaCpSession,
+    FlashKdaCpContext, FlashKdaCpFwdResult, FlashKdaCpSession, FlashKdaCpSessionConfig,
     build_flash_kda_cp_context, create_flash_kda_cp_session, flash_kda_cp,
 )
 
 __all__ = [
-    "FlashKdaCpContext", "FlashKdaCpFwdResult", "FlashKdaCpSession",
+    "FlashKdaCpContext", "FlashKdaCpFwdResult", "FlashKdaCpSession", "FlashKdaCpSessionConfig",
     "build_flash_kda_cp_context", "create_flash_kda_cp_session", "flash_kda_cp",
     "FALLBACKS",
     "install_torch_npu_ops_compat",

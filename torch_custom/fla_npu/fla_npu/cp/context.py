@@ -292,13 +292,11 @@ class _BoundsH2DPool:
                         host_view = self._slab[idx, :n]
                         _fill_int32_host(host_view, cu_seqlens, torch_mod)
                         local = torch_mod.empty(n, dtype=torch_mod.int32, device=device)
-                        local.copy_(host_view, non_blocking=True)
                         if ev is None:
                             ev = event_cls()
-                            ev.record(stream)
-                            self._events[idx] = ev
-                        else:
-                            ev.record(stream)
+                        local.copy_(host_view, non_blocking=True)
+                        ev.record(stream)
+                        self._events[idx] = ev
                         self._cursor = (idx + 1) % _PINNED_RING_SLOTS
                         return local, True
 
@@ -306,8 +304,8 @@ class _BoundsH2DPool:
             # keep the pinned source tensor alive in _pending until its stream Event completes.
             pinned = torch_mod.tensor(cu_seqlens, dtype=torch_mod.int32, pin_memory=True)
             local = torch_mod.empty(n, dtype=torch_mod.int32, device=device)
-            local.copy_(pinned, non_blocking=True)
             ev = event_cls()
+            local.copy_(pinned, non_blocking=True)
             ev.record(stream)
             self._pending.append((ev, pinned))
             while len(self._pending) > _MAX_PENDING_PINNED:
@@ -331,7 +329,7 @@ def _get_bounds_pool(session):
     return pool
 
 
-def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None, tokens_per_rank=None):
+def _build_context(session, cu_seqlens, *, cu_seqlens_cpu=None, tokens_per_rank=None):
     """Bind this batch without rebuilding the communication window."""
     import torch
 
@@ -349,7 +347,7 @@ def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None
     try:
         _require_eager(torch.npu)
         if cu_seqlens is None:
-            length = session.max_tokens_per_rank if tokens_per_rank is None else tokens_per_rank
+            length = tokens_per_rank
             if type(length) is not int or length <= 0 or cu_seqlens_cpu is not None:
                 raise ValueError("dense context needs positive tokens_per_rank and no packed mirror")
             boundaries = (0, length * session.world_size)
@@ -358,7 +356,7 @@ def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None
                 raise ValueError("tokens_per_rank applies only to dense contexts")
             boundaries = _context_cpu_boundaries(cu_seqlens, cu_seqlens_cpu)
         metadata = build_contiguous_metadata(
-            boundaries, rank=session.rank, world_size=session.world_size, partition_layout=partition_layout,
+            boundaries, rank=session.rank, world_size=session.world_size,
         )
         if torch.npu.current_stream(state.device) != state.stream:
             raise ValueError("KCP batch metadata must be created on the context's stream")
@@ -385,12 +383,14 @@ def _build_context(session, cu_seqlens, partition_layout, *, cu_seqlens_cpu=None
     )
 
 
-def build_flash_kda_cp_context(cu_seqlens, *, session, partition_layout="contiguous",
-                               cu_seqlens_cpu=None, tokens_per_rank=None):
-    """Bind host boundaries or a device tensor with an optional CPU mirror.
-
-    For one dense sequence pass None and tokens_per_rank. Omitting the length
-    selects a full session.max_tokens_per_rank shard when configured.
+def build_flash_kda_cp_context(
+    cu_seqlens=None,
+    *,
+    session,
+    tokens_per_rank: int | None = None,
+    cu_seqlens_cpu=None,
+) -> FlashKdaCpContext:
+    """Build packed boundaries or a dense shard of tokens_per_rank tokens.
     Ranks must supply identical global boundaries. Only strict sessions
     compare them collectively and report validation errors across ranks.
     """
@@ -398,5 +398,5 @@ def build_flash_kda_cp_context(cu_seqlens, *, session, partition_layout="contigu
 
     if not isinstance(session, FlashKdaCpSession):
         raise TypeError("session must come from create_flash_kda_cp_session")
-    return _build_context(session, cu_seqlens, partition_layout, cu_seqlens_cpu=cu_seqlens_cpu,
+    return _build_context(session, cu_seqlens, cu_seqlens_cpu=cu_seqlens_cpu,
                           tokens_per_rank=tokens_per_rank)

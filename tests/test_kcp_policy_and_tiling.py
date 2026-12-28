@@ -231,7 +231,11 @@ class Bootstrap(unittest.TestCase):
         self.rounds.append("broadcast")
 
     def create(self, **kwargs):
-        return shmem.create_flash_kda_cp_session(cp_group=self.group, num_heads=64, **kwargs)
+        fields = shmem.FlashKdaCpSessionConfig.__dataclass_fields__
+        config = shmem.FlashKdaCpSessionConfig(**{k: kwargs.pop(k) for k in fields if k in kwargs})
+        create = (shmem._create_flash_kda_cp_session if "_virtual_local_world_size" in kwargs
+                  else shmem.create_flash_kda_cp_session)
+        return create(cp_group=self.group, num_heads=64, config=config, **kwargs)
 
     def test_prepared_handshake_enters_device_once(self):
         import torch
@@ -705,7 +709,6 @@ class ForwardPlan(unittest.TestCase):
         boot.setUp()
         cp = boot.create()
         self.assertTrue(cp._mr_tree)
-        self.assertTrue(cp._mr_auto)
         self.assertEqual((cp._shmem.exchange_mode, cp._shmem.saved_mr_level), (6, 2))
         cp.world_size = cp.local_world_size = 4
         cp._shmem.device = "cpu"
@@ -720,7 +723,6 @@ class ForwardPlan(unittest.TestCase):
         self.assertEqual(boot.rounds, ["gather", "broadcast", "gather"])
         cp_mr = boot.create(multiroot=True)
         self.assertTrue(cp_mr._mr_tree)
-        self.assertFalse(cp_mr._mr_auto)
         cp_mr.world_size = cp_mr.local_world_size = 4
         cp_mr._shmem.device = "cpu"
         ctx_mr = metadata.build_flash_kda_cp_context(None, session=cp_mr, tokens_per_rank=128)

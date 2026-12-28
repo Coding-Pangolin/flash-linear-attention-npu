@@ -231,8 +231,14 @@ def _prepare_initial_state(state, mask, metadata, heads, device, stream=None):
     first = metadata.global_seq_start + lead
     if mask is not None:
         if (not isinstance(mask, _TORCH_TENSOR) or mask.dtype != _TORCH.bool or
-                mask.device != device or mask.ndim != 1 or mask.shape[0] not in (total, starts) or
-                sys.modules["torch_npu"].get_npu_format(mask) not in _PUBLIC_FORMATS):
+                mask.device != device or mask.ndim != 1 or mask.shape[0] not in (total, starts)):
+            raise ValueError("has_initial_state must be a bool vector of global sequences or local starts "
+                             "on the session NPU")
+        try:
+            mask_format = sys.modules["torch_npu"].get_npu_format(mask)
+        except Exception as exc:
+            raise ValueError(f"cannot inspect has_initial_state NPU format: {exc}") from exc
+        if mask_format not in _PUBLIC_FORMATS:
             raise ValueError("has_initial_state must be a public bool vector of global sequences or local starts "
                              "on the session NPU")
         if stream is not None:
@@ -514,7 +520,7 @@ def _forward_input_signature(q, k, v, g, beta, a_log, bias, scale, final, *,
         errors.append("dt_bias must be FP32")
     if any(x.requires_grad for x in tensors):
         errors.append("explicit-forward API requires detached inputs; use saved cache for explicit backward")
-    if not isinstance(scale, (float, int)) or not math.isfinite(scale):
+    if isinstance(scale, bool) or not isinstance(scale, (float, int)) or not math.isfinite(scale):
         errors.append("scale must be finite")
     if type(final) is not bool:
         errors.append("output_final_state must be bool")

@@ -193,7 +193,7 @@ class TestWave74RuntimeAndLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "FlashKdaCpSession is closed"):
             _ = cp.current_epoch
 
-    def test_close_clears_bounds_h2d_in_finally_and_locks_concurrent_forward(self):
+    def test_close_clears_bounds_h2d_after_drain_and_locks_concurrent_forward(self):
         import threading
         from types import SimpleNamespace as NS
         import torch
@@ -205,6 +205,7 @@ class TestWave74RuntimeAndLifecycle(unittest.TestCase):
                 cleared.append(True)
 
         class _FailState:
+            handle = None
             def close(self):
                 raise RuntimeError("boom during close")
 

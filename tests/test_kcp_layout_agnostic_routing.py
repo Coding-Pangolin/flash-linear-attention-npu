@@ -65,7 +65,7 @@ def _select_key(wire, train, full, ris, safe_gate, lb, use_gate=True, l2=True, b
     return 22
 
 
-def _make_state_and_session(*, world, k_local, heads=64, mr_tree=True, mr_auto=False,
+def _make_state_and_session(*, world, k_local, heads=64, mr_tree=True,
                             mr_force=False, exchange_mode=6, saved_mr_level=2,
                             max_cache_mb=None, force_fast=False, cores=32):
     state = shmem._ShmemState(
@@ -77,7 +77,7 @@ def _make_state_and_session(*, world, k_local, heads=64, mr_tree=True, mr_auto=F
     )
     cp = shmem.FlashKdaCpSession(
         state, 1, world, max(64, heads), local_world_size=k_local,
-        mr_tree=mr_tree, mr_auto=mr_auto, mr_force=mr_force,
+        mr_tree=mr_tree, mr_force=mr_force,
         max_cache_mb=max_cache_mb,
     )
     return state, cp
@@ -115,20 +115,20 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
 
     def test_all_four_layouts_identical_across_topologies_and_save_policies(self):
         topologies = (
-            ("cp4_explicit_mr", 4, 4, True, False, False, 8192),
-            ("cp4_auto_8k", 4, 4, True, True, False, 8192),
-            ("cp4_auto_16k", 4, 4, True, True, False, 16384),
-            ("cp4_auto_force", 4, 4, True, True, True, 16384),
-            ("cp4_mr_off", 4, 4, False, False, False, 16384),
-            ("cp4_multinode_2x2_auto", 4, 2, True, True, False, 8192),
-            ("cp8_auto_16k", 8, 8, True, True, False, 16384),
-            ("cp16_2x8_auto_16k", 16, 8, True, True, False, 16384),
+            ("cp4_explicit_mr", 4, 4, True, False, 8192),
+            ("cp4_auto_8k", 4, 4, True, False, 8192),
+            ("cp4_auto_16k", 4, 4, True, False, 16384),
+            ("cp4_auto_force", 4, 4, True, True, 16384),
+            ("cp4_mr_off", 4, 4, False, False, 16384),
+            ("cp4_multinode_2x2_auto", 4, 2, True, False, 8192),
+            ("cp8_auto_16k", 8, 8, True, False, 16384),
+            ("cp16_2x8_auto_16k", 16, 8, True, False, 16384),
         )
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
-            for topo_name, world, k_local, mr_tree, mr_auto, mr_force, t_local in topologies:
+            for topo_name, world, k_local, mr_tree, mr_force, t_local in topologies:
                 state, cp = _make_state_and_session(
                     world=world, k_local=k_local, heads=64,
-                    mr_tree=mr_tree, mr_auto=mr_auto, mr_force=mr_force,
+                    mr_tree=mr_tree, mr_force=mr_force,
                 )
                 cu = (0, t_local * world)
                 for sp_name, tr, dr, ris, sg, lb in SAVE_POLICIES:
@@ -155,7 +155,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
             "TrainSaved": 15,
         }
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
-            state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)
+            state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True)
             for t_local in (8192, 16384):
                 cu = (0, t_local * 4)
                 for sp_name, tr, dr, ris, sg, lb in SAVE_POLICIES:
@@ -175,7 +175,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
         # (non-saved, static math, H*2 > workers and H % workers == 0), and keeps _STREAM for H=16/48,
         # TRAIN_SAVED, INFER_H, and dynamic math.
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
-            state, cp = _make_state_and_session(world=2, k_local=2, heads=128, mr_tree=True, mr_auto=True)
+            state, cp = _make_state_and_session(world=2, k_local=2, heads=128, mr_tree=True)
             cu = (0, 16384 * 2)
             # H=28, 32, 64 at T=16K Infer -> _FAST; H=28, 32, 64, 96, 128 Recompute -> _FAST
             for h in (28, 32, 64, 96, 128):
@@ -244,7 +244,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
             for name, heads, cu, max_mb, tr, dr, ris, exp_key in cases:
                 state, cp = _make_state_and_session(
                     world=4, k_local=4, heads=max(64, heads),
-                    mr_tree=True, mr_auto=True, max_cache_mb=max_mb,
+                    mr_tree=True, max_cache_mb=max_mb,
                 )
                 for lay in LAYOUTS:
                     with self.subTest(case=name, layout=lay):
@@ -266,17 +266,17 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
             "TrainSaved": 15,
         }
         configs = (
-            ("cp4_explicit_mr", 4, 4, False, False, 16384),
-            ("cp4_auto_mr_force", 4, 4, True, True, 16384),
-            ("cp4_2x2_multinode_auto", 4, 2, True, False, 8192),
-            ("cp8_auto_16k", 8, 8, True, False, 16384),
-            ("cp16_2x8_auto_16k", 16, 8, True, False, 16384),
+            ("cp4_explicit_mr", 4, 4, False, 16384),
+            ("cp4_auto_mr_force", 4, 4, True, 16384),
+            ("cp4_2x2_multinode_auto", 4, 2, False, 8192),
+            ("cp8_auto_16k", 8, 8, False, 16384),
+            ("cp16_2x8_auto_16k", 16, 8, False, 16384),
         )
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
-            for cfg_name, world, k_local, mr_auto, mr_force, t_local in configs:
+            for cfg_name, world, k_local, mr_force, t_local in configs:
                 state, cp = _make_state_and_session(
                     world=world, k_local=k_local, heads=64,
-                    mr_tree=True, mr_auto=mr_auto, mr_force=mr_force,
+                    mr_tree=True, mr_force=mr_force,
                 )
                 cu = (0, t_local * world)
                 for sp_name, tr, dr, ris, sg, lb in SAVE_POLICIES:
@@ -296,7 +296,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
         # falls back out of MR across ALL 4 layouts identically.
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
             state, cp = _make_state_and_session(
-                world=8, k_local=8, heads=64, mr_tree=True, mr_auto=True, saved_mr_level=1,
+                world=8, k_local=8, heads=64, mr_tree=True, saved_mr_level=1,
             )
             cu = (0, 8192 * 8)
             for lay in LAYOUTS:
@@ -310,7 +310,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
 
     def test_sticky_mr_preserved_under_cp4_auto_for_all_layouts(self):
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
-            state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)
+            state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True)
             # Simulate an active prior single-node MR window (mode=6, algo=_NORMAL, k=4, H=64, width=0)
             state._last_window_key = (6, shmem._NORMAL, 4, 64, False, 0, 0, False, 0, False, False, False)
             state._last_saved = False
@@ -325,9 +325,9 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                     self.assertTrue(proto[2])
                     self.assertEqual(kid, 0)
 
-    def test_batch_protocol_cache_isolates_mr_auto_and_mr_force(self):
+    def test_batch_protocol_cache_isolates_mr_force(self):
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
-            state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)
+            state, cp = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True)
             meta = metadata.build_contiguous_metadata([0, 8192 * 4], rank=1, world_size=4)
             # Reuse the exact same batch and _protocol_cache across mutations!
             batch = NS(session=cp, metadata=meta, exchange_mode=6, _protocol_cache={})
@@ -340,14 +340,6 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
             w1, _, p1, _ = state._batch_protocol(batch, 64, **kw)
             self.assertEqual((p1[0], p1[2]), (6, True))
 
-            # Flip _mr_auto=False on same batch -> distinct cache key, stays MR (K13)
-            cp._mr_auto = False
-            w2, _, p2, _ = state._batch_protocol(batch, 64, **kw)
-            self.assertEqual((p2[0], p2[2]), (6, True))
-            self.assertEqual(w2, w1)
-
-            # Flip _mr_auto=True, _mr_force=True on same batch -> distinct cache key, stays MR
-            cp._mr_auto = True
             cp._mr_force = True
             w3, _, p3, _ = state._batch_protocol(batch, 64, **kw)
             self.assertEqual((p3[0], p3[2]), (6, True))
@@ -357,28 +349,27 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
             w4, _, p4, _ = state._batch_protocol(batch, 64, **kw)
             self.assertEqual((p4[0], p4[2]), (6, True))
             self.assertEqual(w4, w1)
-            self.assertEqual(len(batch._protocol_cache), 3)
+            self.assertEqual(len(batch._protocol_cache), 2)
 
-    def test_preflight_switches_and_mr_auto_disagreement_rejected(self):
+    def test_preflight_switches_and_multiroot_disagreement_rejected(self):
         boot = kcp_helpers.Bootstrap()
         self.addCleanup(boot.doCleanups)
         boot.setUp()
 
         cp_auto = boot.create()
-        self.assertTrue(cp_auto._mr_tree and cp_auto._mr_auto)
+        self.assertTrue(cp_auto._mr_tree)
 
         cp_explicit = boot.create(multiroot=True)
-        self.assertTrue(cp_explicit._mr_tree and not cp_explicit._mr_auto)
+        self.assertTrue(cp_explicit._mr_tree)
 
         cp_off = boot.create(multiroot=False)
-        self.assertFalse(cp_off._mr_tree or cp_off._mr_auto)
+        self.assertFalse(cp_off._mr_tree)
 
         cp_ptp = boot.create(exchange_mode="ptp_scan_em")
-        self.assertFalse(cp_ptp._mr_tree or cp_ptp._mr_auto)
+        self.assertFalse(cp_ptp._mr_tree)
 
-        # Cross-rank disagreement: rank 1 has multiroot=None (mr_auto=True), peer has mr_auto=False
-        boot.peer = lambda sig: dict(sig, mr_auto=False)
-        with self.assertRaisesRegex(ValueError, "CP ranks disagree.*mr_auto"):
+        boot.peer = lambda sig: dict(sig, multiroot=False)
+        with self.assertRaisesRegex(ValueError, "CP ranks disagree.*multiroot"):
             boot.create()
 
     def test_native_cpp_budget_parity_for_saved_mr_and_stream_wires(self):
@@ -387,7 +378,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
         rows, expected = [], []
         with patch.object(ascendc, "_stable", NS(_nowait_allowed=lambda: False), create=True):
             # 1) CP8 auto BNSD (layout=0) Recompute & TrainSaved at T=16384 -> Saved MR (768 MiB cap)
-            s8, cp8 = _make_state_and_session(world=8, k_local=8, heads=64, mr_tree=True, mr_auto=True)
+            s8, cp8 = _make_state_and_session(world=8, k_local=8, heads=64, mr_tree=True)
             for tr, dr, ris in ((True, False, False), (True, True, False), (False, False, True)):
                 w, _, p, _ = _resolve(s8, cp8, (0, 16384 * 8), heads=64, layout=0,
                                       save_training=tr, disable_recompute=dr, return_intermediate_states=ris)
@@ -395,7 +386,7 @@ class Wave65LayoutAgnosticRoutingTests(unittest.TestCase):
                 rows.append(f"{w} 64 16384 {int((tr and dr) or ris)} {int(dr or ris)}\n")
                 expected.append(f"{p[5]} {p[5]}")
             # 2) CP4 auto TND (layout=2) Recompute at T=16384 -> MR (Key 13); explicit ptp_scan_em -> FLAT Stream
-            s4, cp4 = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True, mr_auto=True)
+            s4, cp4 = _make_state_and_session(world=4, k_local=4, heads=64, mr_tree=True)
             w4, _, p4, _ = _resolve(s4, cp4, (0, 16384 * 4), heads=64, layout=2, save_training=True)
             self.assertEqual((p4[0], p4[2]), (6, True))
             rows.append(f"{w4} 64 16384 0 0\n")

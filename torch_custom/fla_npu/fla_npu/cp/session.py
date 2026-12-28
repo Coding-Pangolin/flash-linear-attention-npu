@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import ctypes as C
+from dataclasses import dataclass
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -383,8 +384,10 @@ def _workspace_peak(tokens, heads, world, k, mode, mr, limit, training, full, in
     hierarchical = (world > k if mode != 6 or not mr else
                     heads >= k and (world == 4 or (world > 4 and (world >= 8 or world > k))))
     mr = mode == 6 and mr and hierarchical and _mr_slots(world, heads, k) >= 0
-    hier = hierarchical and not mr and world > k and k >= 2 and not (k & (k - 1))
-    repair = guarded or saved or (hier and not ((world // k) & (world // k - 1)))
+    nodes = world // k
+    hier = (hierarchical and not mr and k >= 2 and not (k & (k - 1))
+            and nodes >= 2 and not (nodes & (nodes - 1)))
+    repair = guarded or saved or hier
     # Parity with KcpShmem::IsSavedStateMrPolicy + ResolveCacheBudget (op_kernel/v2_routing_policy.h).
     saved_state_mr = mr and saved
     auto_mb = _SAVED_MR_AUTO_MB if saved_state_mr else _AUTO_CACHE_MB
@@ -693,7 +696,7 @@ class _ShmemState:
         key = (actual_heads, layout, save_training, disable_recompute, return_intermediate_states,
                bounded, use_gate_in_kernel, use_qk_l2norm_in_kernel, use_beta_sigmoid_in_kernel,
                self, self.saved_mr_level, session.num_heads, session.world_size, session.local_world_size, session._mr_tree,
-               getattr(session, "_mr_auto", False), getattr(session, "_mr_force", False),
+               getattr(session, "_mr_force", False),
                session._mr_radix4, session._mr_2wave, session._mr_stageb_prune,
                session._mr_dual_chassis_bridge, bool(session.topology_info.get("dual_chassis")),
                session._max_cache_mb, session._auto_cache,
@@ -782,8 +785,8 @@ class _ShmemState:
             mr_flags = 1 << 19
             plain = not save_training and saved_chunks == 0
             intermediate = not save_training and saved_chunks > 0
-            recompute = save_training and not disable_recompute
-            full = save_training and disable_recompute and saved_chunks > 0
+            recompute = save_training and not disable_recompute and saved_chunks == 0
+            full = save_training and saved_chunks > 0
             enhanced = self.saved_mr_level >= 1 and (
                 intermediate or recompute or (self.saved_mr_level >= 2 and full)
             )
@@ -800,9 +803,7 @@ class _ShmemState:
                         b_slots = r4_slots
                         mr_r4 = True
                         mr_flags |= 1 << 17
-                saved_state_mr = self.saved_mr_level >= 1 and (
-                    intermediate or (self.saved_mr_level >= 2 and full)
-                )
+                saved_state_mr = saved_chunks > 0
                 mr_batch_heads = sticky_width or _compute_mr_batch_heads(
                     tokens, actual_heads, k_local, workers=workers, reserve_bytes=self.mix_reserve,
                     max_total_ws_mb=max_ws_mb, guarded=guarded, saved_state_mr=saved_state_mr,
@@ -1230,8 +1231,8 @@ class FlashKdaCpSession:
     """Own a SHMEM session across batches on the creation stream."""
 
     def __init__(self, shmem, rank, world_size, num_heads, *,
-                 local_world_size=None, max_tokens_per_rank=None, enable_training=False,
-                 mr_tree=False, mr_auto=False, mr_radix4=False, mr_2wave=False, mr_force=False,
+                 local_world_size=None,
+                 mr_tree=False, mr_radix4=False, mr_2wave=False, mr_force=False,
                  max_cache_mb=None, topology_info=None, mr_stageb_prune=True,
                  mr_dual_chassis_bridge=False, control_group=None):
         if control_group is not None and shmem.group is not control_group:
@@ -1243,10 +1244,7 @@ class FlashKdaCpSession:
         self.local_world_size = world_size if local_world_size is None else local_world_size
         self.node_rank = rank // self.local_world_size
         self.local_rank = rank % self.local_world_size
-        self.max_tokens_per_rank = max_tokens_per_rank
-        self.enable_training = enable_training
         self._mr_tree = bool(mr_tree)
-        self._mr_auto = bool(mr_auto)
         self._mr_radix4 = bool(mr_radix4)
         self._mr_2wave = bool(mr_2wave)
         self._mr_force = bool(mr_force)
@@ -1286,31 +1284,56 @@ class FlashKdaCpSession:
     def check_completion(self):
         self._shmem.check_completion()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
     def close(self):
         try:
             self._shmem.close()
         finally:
             bounds_h2d = getattr(self, "_bounds_h2d", None)
-            if bounds_h2d is not None:
+            if self._shmem.handle is None and bounds_h2d is not None:
                 bounds_h2d.clear()
 
 
-def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
-                                max_tokens_per_rank=None, enable_training=False, control_group=None,
-                                engine: str | None = None, exchange_mode: str | None = None,
-                                max_cache_mb: int | None = None, multiroot: bool | None = None,
-                                strict_agree: bool = False, mr_radix4: bool | None = None,
-                                mr_2wave: bool = False, mr_force: bool = False,
-                                mr_dual_chassis_bridge: bool = False, mr_stageb_prune: bool = True,
-                                force_fast_scan: bool = False, _virtual_local_world_size: int | None = None):
-    """Create a window for up to num_heads. An explicit Gloo control_group stays caller-owned.
+@dataclass(frozen=True)
+class FlashKdaCpSessionConfig:
+    exchange_mode: str = "hierarchical_scan"
+    local_world_size: int | None = None
+    multiroot: bool | None = None
+    mr_radix4: bool | None = None
+    mr_2wave: bool = False
+    mr_force: bool = False
+    mr_dual_chassis_bridge: bool = False
+    mr_stageb_prune: bool = True
+    force_fast_scan: bool = False
 
-    A5 defaults to hierarchical_scan with multiroot enabled. engine,
-    exchange_mode, multiroot, mr_* and force_fast_scan tune A5 scheduling.
-    max_cache_mb accepts 64..8192 MiB. None selects the full-core-first
-    policy with a 5120 MiB ceiling. strict_agree enables strict agreement
-    checks (default False). Schedule options are session-local.
-    """
+
+def create_flash_kda_cp_session(
+    *,
+    cp_group,
+    num_heads: int,
+    control_group=None,
+    engine: str | None = None,
+    max_cache_mb: int | None = None,
+    strict_agree: bool = False,
+    config: FlashKdaCpSessionConfig | None = None,
+) -> FlashKdaCpSession:
+    """Open a collective window for up to num_heads. The caller owns control_group."""
+    if config is not None and not isinstance(config, FlashKdaCpSessionConfig):
+        raise TypeError("config must be a FlashKdaCpSessionConfig")
+    return _create_flash_kda_cp_session(
+        cp_group=cp_group, num_heads=num_heads, control_group=control_group, engine=engine,
+        max_cache_mb=max_cache_mb, strict_agree=strict_agree, config=config or FlashKdaCpSessionConfig(),
+    )
+
+
+def _create_flash_kda_cp_session(*, cp_group, num_heads, control_group=None, engine=None,
+                                 max_cache_mb=None, strict_agree=False, config=FlashKdaCpSessionConfig(),
+                                 _virtual_local_world_size=None):
     import torch
     import torch.distributed as dist
 
@@ -1319,16 +1342,22 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
     group = _control_group(cp_group, control_group)
     rank, world = dist.get_rank(group), dist.get_world_size(group)
     mode = "auto" if engine is None else engine
-    if exchange_mode is None:
-        exchange_mode = "hierarchical_scan"
+    exchange_mode = config.exchange_mode
+    local_world_size = config.local_world_size
+    multiroot = config.multiroot
+    mr_radix4 = config.mr_radix4
+    mr_2wave = config.mr_2wave
+    mr_force = config.mr_force
+    mr_dual_chassis_bridge = config.mr_dual_chassis_bridge
+    mr_stageb_prune = config.mr_stageb_prune
+    force_fast_scan = config.force_fast_scan
     virtual = _virtual_local_world_size is not None
     prepared = topology = signature = error = None
     try:
         if type(mode) is not str or type(exchange_mode) is not str:
             raise ValueError("engine and exchange_mode must be strings")
         mr_tree = exchange_mode == "hierarchical_scan" if multiroot is None else multiroot
-        mr_auto = (multiroot is None and mr_tree)
-        switches = dict(multiroot=mr_tree, mr_auto=mr_auto, strict_agree=strict_agree, mr_2wave=mr_2wave, mr_force=mr_force,
+        switches = dict(multiroot=mr_tree, strict_agree=strict_agree, mr_2wave=mr_2wave, mr_force=mr_force,
                         mr_stageb_prune=mr_stageb_prune, mr_dual_chassis_bridge=mr_dual_chassis_bridge,
                         force_fast_scan=force_fast_scan)
         for name, value in switches.items():
@@ -1354,10 +1383,6 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
             type(local_world_size) is not int or not (1 <= local_world_size <= world) or world % local_world_size != 0
         ):
             raise ValueError("local_world_size must be a positive divisor of CP world size")
-        if max_tokens_per_rank is not None and (type(max_tokens_per_rank) is not int or max_tokens_per_rank <= 0):
-            raise ValueError("max_tokens_per_rank must be a positive int")
-        if type(enable_training) is not bool:
-            raise ValueError("enable_training must be bool")
         _require_eager(torch.npu)
         if world < 2 or type(num_heads) is not int or not 1 <= num_heads <= 128:
             raise ValueError("KCP SHMEM context needs multiple ranks and 1–128 value heads")
@@ -1389,8 +1414,7 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         platform_limits, saved_mr_level = _probe_kcp_forward_caps(libraries)
         platform_limits += (True, force_fast_scan)
         signature = dict(arch=plan.arch, engine=mode, num_heads=num_heads, exchange_mode=exchange_mode,
-                         local_world_size=local_world_size, max_tokens_per_rank=max_tokens_per_rank,
-                         enable_training=enable_training,
+                         local_world_size=local_world_size,
                          mr_radix4=mr_radix4, max_cache_mb=max_cache_mb, virtual=virtual,
                          platform_limits=platform_limits, saved_mr_level=saved_mr_level,
                          supports_training_caches=bool(plan.supports_training_caches), fingerprint=fingerprint, **switches)
@@ -1488,9 +1512,8 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
     )
     return FlashKdaCpSession(
         shmem, rank, world, num_heads, control_group=control_group,
-        local_world_size=local_world_size, max_tokens_per_rank=max_tokens_per_rank,
-        enable_training=enable_training,
-        mr_tree=mr_tree, mr_auto=mr_auto, mr_radix4=mr_radix4, mr_2wave=mr_2wave, mr_force=mr_force,
+        local_world_size=local_world_size,
+        mr_tree=mr_tree, mr_radix4=mr_radix4, mr_2wave=mr_2wave, mr_force=mr_force,
         mr_stageb_prune=mr_stageb_prune,
         mr_dual_chassis_bridge=mr_dual_chassis_bridge,
         max_cache_mb=max_cache_mb,

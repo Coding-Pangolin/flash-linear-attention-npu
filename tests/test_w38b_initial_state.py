@@ -106,7 +106,7 @@ class InitialStateTests(unittest.TestCase):
                     partition_layout=0, front_num_seqs=0, **kwargs):
         self.state.strict_agree = strict
         meta = context.build_contiguous_metadata(cuts, rank=rank, world_size=3)
-        batch = context.FlashKdaCpContext(NS(_shmem=self.state, num_heads=4), meta,
+        batch = context.FlashKdaCpContext(NS(_shmem=self.state, num_heads=4, world_size=3), meta,
                                           Tensor((meta.num_segments + 1,), "i32"),
                                           (meta.pre_num_ranks,), (meta.post_num_ranks,), exchange_mode=2,
                                           partition_layout=partition_layout, front_num_seqs=front_num_seqs)

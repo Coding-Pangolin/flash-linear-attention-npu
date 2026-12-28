@@ -57,13 +57,13 @@ class Serving(unittest.TestCase):
     def test_dense_and_packed_no_device_read(self):
         import torch
         state = NS(handle=1, device=torch.device("cpu"), stream=42, group=None, exchange_mode=2, strict_agree=False)
-        session = shmem.FlashKdaCpSession(state, 0, 2, 64, max_tokens_per_rank=32)
+        session = shmem.FlashKdaCpSession(state, 0, 2, 64)
         fail = Mock(side_effect=AssertionError("unexpected device read"))
         npu = NS(current_stream=lambda _: 42, synchronize=fail)
         with (patch.object(torch, "npu", npu, create=True), patch.object(shmem, "_agree"),
               patch.object(torch.Tensor, "cpu", fail), patch.object(torch.Tensor, "item", fail)):
             for cu in ([0, 2, 64], (0, 2, 64), torch.tensor([0, 2, 64]), None):
-                ctx = metadata.build_flash_kda_cp_context(cu, session=session)
+                ctx = metadata.build_flash_kda_cp_context(cu, session=session, tokens_per_rank=32 if cu is None else None)
                 self.assertEqual(ctx.cu_seqlens, (0, 32) if cu is None else (0, 2, 32))
             ctx = metadata.build_flash_kda_cp_context(None, session=session, tokens_per_rank=16)
             self.assertEqual(ctx.metadata.global_cu_seqlens, (0, 32))

@@ -583,7 +583,7 @@ class TestWave71TrainRecompute(unittest.TestCase):
 
         sess = SESSION_PY.read_text()
         self.assertIn("saved_state_mr = mr and saved", sess)
-        self.assertIn("saved_state_mr = self.saved_mr_level >= 1 and (", sess)
+        self.assertIn("saved_state_mr = saved_chunks > 0", sess)
 
     def test_native_cache_budget_recompute_vs_saved_state(self):
         cpp = r"""

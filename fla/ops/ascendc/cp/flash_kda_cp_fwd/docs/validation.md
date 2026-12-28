@@ -4,15 +4,15 @@
 
 > **硬件排障与环境注解**：集群节点 `177.31.24.1`（NPU 0/1 Critical 退化硬件，曾在历史 CP32 归档日志中诱发单次 `173.0 ms` 尾延迟异常，健康节点同构复测为 `5.09–5.16 ms`）已从所有性能与精度基线中剔除。多网卡 950DT 节点使用 `torchrun` 运行时需显式设置 `GLOO_SOCKET_IFNAME=data0.172`，确保 `sess.close()` 在 `~2 s` 内退出。
 
-## 1. 静态门禁、CPU 契约与二进制质量（Wave 73–74）
+## 1. 静态门禁、CPU 契约与二进制质量（Wave 73–75）
 
 | 验证门禁 | 覆盖范围与关键指标 | 结果 |
 | --- | --- | --- |
-| CPU 单元与契约测试 | `python3 -m unittest discover -s tests -t tests -p 'test_kcp_*.py'`：覆盖 23-Key Host/Device 单源编译期锁、6,300+ 组 C++/Python `ResolveCacheBudget` 预算对照、V2-aware 内存估算暴力扫对齐、CP2/CP4/CP8..CP64 路由契约、ABI v6 / `PROTOCOL_WORDS=27` / `UDMA QP=1` / 唯一 env `FLA_NPU_KCP_TRACE_KEY`、C++ 同进程 `lastTransport` (`11003`) 拦截、线程安全 `close()`/`check_completion()`、`CMakeLists.txt`+`cmake/func.cmake` `arch35_v2/` 打包闭环、`build_op.sh` 23-Key 校验与文档卫生检查 | **100% PASS** |
-| 4/4 Release Fatbin 二进制检查 | 全部 4 个 `(gate, beta)` dtype 组合（FP32/BF16）fatbin 经 `llvm-objdump` / `nm` 审计：`0-Spill`、`UNDEF = 0`、`AIC_AIV = 0`、`V2_FUNCS 160 == 160`、wheel OPP 源码 `arch35_v2/` `0` 悬空 `#include` | **4/4 PASS** |
-| 4-Tool `mssanitizer` | `memcheck` / `racecheck` / `synccheck` / `initcheck` 覆盖代表性 V2 3-Zone / `V2Rank0Ring` / `V2Sum64Em` / `COMM_FALLBACK` 键 | **0 ERROR** |
-| 23-Key ATK 精度矩阵 | `70/70` 实硅用例对照 CPU FP64 参考（覆盖 Keys `0..22`、4 种布局 `BSND/BNSD/TND/NTD`、KV/VK、`initial_state` 掩码、Packed 多段、GVA、两档训练缓存与独立 `h`） | **70/70 PASS** |
-| L4 脏内存与确定性门禁 | `20/20` 实硅用例注入非零脏 workspace 连续复跑，最大比特漂移 `det == 0.0`、50 轮压力运行 `0.0 B` HBM 泄漏 | **20/20 PASS** |
+| CPU 单元与契约测试 | `python3 -m unittest discover -s tests -t tests -p 'test_kcp_*.py'`（`200/200`）：覆盖 23-Key Host/Device 单源编译期锁、6,300+ 组 C++/Python `ResolveCacheBudget` 预算对照、V2-aware 内存估算暴力扫对齐、CP2/CP4/CP8..CP64 路由契约、ABI v6 / `PROTOCOL_WORDS=27` / `UDMA QP=1` / `KCP_L1_OPT4_UDMA_MQP_BATCH=0` / 唯一 env `FLA_NPU_KCP_TRACE_KEY`、C++ 同进程 `lastTransport` (`11003`) 拦截、线程安全 `close()`/`check_completion()`、`CMakeLists.txt`+`cmake/func.cmake` `arch35_v2/` 打包闭环、`build_op.sh` 23-Key 校验、`vintlv` 蝶形转置与零拷贝契约及文档卫生检查 | **200/200 PASS** |
+| 4/4 Release Fatbin 二进制检查 | 全部 4 个 `(gate, beta)` dtype 组合（FP32/BF16）fatbin 经 `llvm-objdump` / `nm` 审计：`WEAK_KCPV2_SYMS = 0`、`CROSS_ROLE_CALLS = 0`、`AIV_AIC_INSNS = 0`、`UNDEF = 0`、`AIC_AIV = 0`、`SP_5151_5951 = 0/0`、`SP_ST/LD = 0/0`、`V2_HOT_CALL = 0`、`vec_x30 = 0/0`、`V2_FUNCS 160 == 160`、`V2_PREP_AIV 70 == 70`、`SYNC_MTE3_V = 0`、`WHOLE_OBJ_VLOOP = 0`、Wave 75 净缩减 `.text = -338,356 B`（`-330.4 KiB`）、wheel OPP 源码 `arch35_v2/` `10` 个头文件 `0` 悬空 `#include` | **4/4 PASS** |
+| 4-Tool `mssanitizer`（单卡 + 4-Rank 真实 SHMEM） | `memcheck` / `racecheck` / `initcheck --initcheck-address-space=all` / `synccheck`：22 用例 × 4 工具 = `88/88`（覆盖 `K15 svf1` Dense/Packed、`K15 svf0`、`K12 svf1`、`K18 svf0/svf1`、`K13 Chunked`、`K22 2Wave r4/r2`、`K00 MR`、`K01/K06/K17`、`a93f29a5` BF16 gate/beta、GVA、非连续 strided 视图、B2 `SwitchResetPrologue`）+ 4-Rank 真实 SHMEM MTE `K00 <-> K15` B2 协议切换 55/55 已完成 `FlashKdaCpFwd` 核实例零报错 | **88/88 + Live 4-Rank 0 ERROR** |
+| 23-Key 冻结 ATK + 扩展 FP64 精度矩阵 | `70/70` 官方冻结 ATK（`63/63` CP<=4 + `7/7` CP8，Keys `0..22` 全覆盖、`worst_det = 0.0`）+ `8/8` Long-`T=4096` FP64（`out_rel <= 0.00470, st_rel <= 0.00371, h_rel <= 0.00377`）+ `7/7` CP8 4-Node `lw=2`（`mr_radix4`/`Chunked`/`2Wave`/`svf1`）FP64（`out_max <= 0.000659, det = 0.0`） | **85/85 PASS (`det = 0.0`)** |
+| Colab L4 GPU 对比包与脏内存确定性门禁 | `20/20` 实硅用例（`10/10 MR + 10/10 FLAT`）对照上游 GPU 基线并注入非零脏 workspace 连续复跑，最大比特漂移 `det == 0.0` | **20/20 PASS** |
 
 ## 2. Ascend 950DT 超节点实硅性能（CP2 → CP64，Clean-Sheet V2.2 + MultiRoot）
 
@@ -42,7 +42,37 @@
    - **Sil-3（CP2）**：同进程 `mte` 前向 PASS -> 切换 `mte-udma` 被 `kcp_host_create` 干净拦截并报 `CANN errcode:11003` -> 同进程重建 `mte` 前向 **PASS（`det = 0.0`）**，证明 ACL 上下文零污染。
    - **Sil-4（CP2 & CP4）**：`examples/cp/check_kcp_shmem_batches.py` 默认 `hierarchical_scan` 在 CP2（4 epochs）与 CP4（8 epochs）全部 PASS（`out_max_abs <= 0.000941`）；全部 15/15 变更路由用例（CP4 8/8 + CP2 7/7）对照 CPU FP64 精度 100% PASS（`out_max <= 0.000460`, `st_max <= 0.004925`, `h_max <= 0.006378`, `det = 0.0`）。
 
+### 2.4 Wave 75 设备内核优化与全门禁实硅验收（`177.31.23.1` 8/8 空卡对称 ABBA vs Wave 74 `2b5cad4`）
+
+1. **`[A-5]` 根治 `state_v_first=True` `2.93×` 延迟悬崖与 `K18` L2 合并写（`vk_transpose.h`、`cached_forward.h`、`window_forward_vector.h`）**：
+   - **实硅根因定位与修复**：旧实现 `TransposeHalfStateNdBf16` 使用 `64 × Gather(key << 7)` 在 UB 上触发 64-way Bank 冲突，阻塞 `PIPE_V` 并拖慢 Cube `kZReady` 流水（贡献几乎全部 `+20.35 ms` 悬崖）。Wave 75 改用纯向量寄存器 4 级 `Interleave`（`vintlv` B16）蝶形转置配合 `DATA_BLOCK_COPY stride=4` 直读 `kHPackUb`；实硅四变体对照同时证实 `svf1` 跨 lane 128B 交错写回保留 `CACHE_MODE_DISABLE` 可避免跨核 L2 伪共享（节省 `-404 us` on `K15`、`-1.68 ms / -11.4%` on `K18 svf1`），而 `K18 !state_v_first_` 单 lane `512 × 32B` 跨步写启用 `CACHE_MODE_NORMAL` 可触发 L2 合并写提速 **`1.28×–1.31×`**。
+   - **对称 ABBA（`B1-A1-A2-B2`，`A = W74 2b5cad4` vs `B = W75 d34a8bf`，CP4 `19/19` & CP8 `20/20` 100% 比特一致 `BITEXACT_DIFFS = []`, `det = 0.0`）**：
+
+| 用例（Hero 目标与零回退护栏） | CP4 `W74` (us) | CP4 `W75` (us) | CP4 收益 / 加速 | CP8 `W74` (us) | CP8 `W75` (us) | CP8 收益 / 加速 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`k12_H64_16K_infh_svf1`**（Hero） | 14,883.75 | **4,766.66** | **`-67.97%` (`3.12×`)** | 14,892.70 | **4,788.55** | **`-67.85%` (`3.11×`)** |
+| **`k15_H64_32K_trsav_svf1`**（Hero） | 31,173.48 | **10,892.25** | **`-65.06%` (`2.86×`)** | 31,213.83 | **10,873.82** | **`-65.16%` (`2.87×`)** |
+| **`k15_H64_16K_trsav_svf1`**（Hero） | 15,841.82 | **5,623.48** | **`-64.50%` (`2.82×`)** | 15,908.19 | **5,657.86** | **`-64.43%` (`2.81×`)** |
+| **`k15_H128_32K_trsav_svf1`**（Hero） | 45,142.78 | **19,764.33** | **`-56.22%` (`2.28×`)** | 45,148.30 | **19,793.45** | **`-56.16%` (`2.28×`)** |
+| **`k18_H64_16K_flat_infh_svf0`**（Hero） | 11,466.21 | **8,733.37** | **`-23.83%` (`1.31×`)** | 11,545.12 | **9,026.28** | **`-21.82%` (`1.28×`)** |
+| `k15_H64_32K_trsav_svf0`（对照基线） | 10,776.65 | **10,579.91** | **`-1.83%`**（`svf1` 仅 `+2.9%`） | 10,807.97 | **10,610.12** | **`-1.83%`**（`svf1` 仅 `+2.5%`） |
+| `k15_H64_16K / H128_32K_svf0` | 5,612.1 / 19,663.8 | **5,472.4 / 19,212.2** | **`-2.49%` / `-2.30%`** | 5,604.0 / 19,665.8 | **5,483.5 / 19,235.6** | **`-2.15%` / `-2.19%`** |
+| `k18_H64_16K_flat_infh_svf1`（防伪共享） | 14,638.19 | 14,792.49 | `+1.05%` | 14,778.70 | 14,943.60 | `+1.12%` |
+| `k00_H64_16K / 32K`（MR 护栏） | 2,463.3 / 4,614.3 | 2,469.7 / 4,619.4 | `+0.26%` / `+0.11%` | 2,507.5 / 4,641.7 | 2,520.3 / 4,671.2 | `+0.51%` / `+0.64%` |
+| `k00_H128_32K_dense / packed` | 9,118.4 / 8,790.1 | 9,131.9 / 8,796.6 | `+0.15%` / `+0.07%` | 9,165.6 / 9,093.7 | 9,271.8 / 9,170.8 | `+1.16%` / `+0.85%` |
+| `k13_H64_16K / 32K_rec` & `k13_4node_chunked` | 2,643.2 / 4,922.3 / — | 2,649.1 / 4,924.3 / — | `+0.22%` / `+0.04%` / — | 2,696.2 / 4,969.2 / 5,956.8 | 2,754.7 / 4,980.5 / 5,974.4 | `+2.17%` / `+0.23%` / `+0.29%` |
+| `k16 / k17 / k20_dir_raw_16K` | 2,634.1 / 2,777.8 / 2,884.4 | 2,620.6 / 2,811.1 / 2,867.6 | `-0.51%` / `+1.20%` / `-0.58%` | 2,865.5 / 3,018.5 / 3,122.7 | 2,904.3 / 3,089.8 / 3,155.9 | `+1.35%` / `+2.36%` / `+1.06%` |
+| `k22_hier_16K` (CP4) / `k22_twowave_4node` (CP8) | 3,301.49 | 3,285.07 | `-0.50%` | 2,886.76 | 2,901.22 | `+0.50%` |
+
+   - **`[B-5]` `.text` 64B 对齐单轮实硅评估**：在 4 个 `V2*Stage` 函数尝试 `__attribute__((aligned(64)))` 的单轮实硅 A/B 显示 `k17_dir_raw_16K`（`2,806 -> 2,838 us`）、`k15_H64_32K_svf1`（`10,926 -> 11,184 us`）与 `svf0`（`10,571 -> 10,803 us`）均退化；同时最终 CP4 对称 ABBA 中 `k17_dir_raw_16K` 仅 `+1.20%`（低于 `1.5%` 阈值），按门禁决策干净跳过。
+2. **`[A-11]` 死代码裁剪、Chunked/2Wave 零拷贝与注释卫生**：
+   - 在 `UDMA QP = 1` 不变量下将 `KCP_L1_OPT4_UDMA_MQP_BATCH` 关闭为 `0`，消除 5 处不可达代码路径，使全部 4/4 Release fatbin `.text` 净缩减 **`-338,356 B`（`-330.4 KiB`）**。
+   - 将 `RunMultiRootStripedTree` 的 Step 3 零拷贝优化完整移植至 `RunMultiRoot2Wave` 与 `RunMultiRootChunked`（严格保留 D15 `inBypass = firstApply` 与 `else if (!hasLater)` `kScanPayloadFull` 不变量），同步清理 `v2_routing_policy.h` 过时 `768 MiB` 注释与 `scan_parallel_exchange.h` 死变量 `skipR0ToR2`。
+3. **`[A-12]` 盲区清零精度与实卡 `mssanitizer` 覆盖**：
+   - **多卡 / 长序列 FP64 精度**：CP8 4-Node `lw=2`（`mr_radix4` `K00`、`Chunked` `K13`、`2Wave r4/r2` `K22`、`svf1` `K15/K12/K18`）`7/7 PASS`（`out_max <= 0.000659, st_max <= 0.006343, h_max <= 0.007055, det = 0.0`）；CP4 Long-`T=4096` 8 路由（`K00/K13/K15 svf1/K12 svf1/K16/K18 svf0/K18 svf1/K22`）`8/8 PASS`（`out_rel <= 0.00470, st_rel <= 0.00371, h_rel <= 0.00377, det = 0.0`）。
+   - **实卡 4-Tool `mssanitizer`**：`88/88 PASS`（`22` 用例 × `memcheck`/`racecheck`/`initcheck --initcheck-address-space=all`/`synccheck`，`0 ERROR`），首次覆盖静态数学键（`K01`/`K06`）、`K17`、`a93f29a5` BF16 gate/beta fatbin、GVA（`qkGroup > 1`）、非连续 strided 视图（`useInputStrides=1`）及 B2 `SwitchResetPrologue`；实卡 4-Rank 真实 SHMEM MTE `K00 <-> K15 svf1 <-> K15 svf0` 切换验证原生 `5/5 PASS`，全部 4 工具下 55/55 已完成 `FlashKdaCpFwd` 核实例均报告 **`No error detected`（`0 ERROR`）**。
+
 ## 3. 已知边界与外部依赖跟踪
 
 - **SHMEM 1.7.0 `CP64` UDMA 建链**：全连接 `4,032 QPs` 超出 `30 s` bootstrap 超时（已加 `RuntimeWarning` 提示在全互联 SuperPoD 选用 `engine="mte"`），待上游 SHMEM 稀疏 peer API 落地后开放。
-- **`Key 15` `state_v_first=True` 写回带宽**：当前未缓存 128B 跨步 MTE3 写回在 `H=64 T=32K` 存在约 `2.93×` 写回开销，已列入下一轮独立内核优化波次（Wave 75）。
+- **CANN 9.3 `mssanitizer` 多进程 SHMEM 运行时限制**：在多卡 `torchrun` + 真实 SHMEM 下，`FlashKdaCpFwd` 算子核本身在全部 4 工具中均为 `0 ERROR`，但 `memcheck` 会将 `libshmem.so` 自身绕过 `aclrtMalloc` 映射的对称堆初始化（`code in <unknown>`）误报为未登记地址写入，`initcheck` 在 PyTorch 辅助 `ReduceAll` 核上存在框架侧告警；因此完整 4 工具回归门禁采用 `sim_runner` 单卡隔离（`88/88`）叠加多卡真实 SHMEM 核级审计（`0 ERROR`）与原生压力测试。

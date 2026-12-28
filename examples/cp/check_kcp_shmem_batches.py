@@ -31,7 +31,7 @@ def copy_device_bytes(destination, address, size):
 def read_gather_h0(context, descriptor, heads):
     """Read the first-segment initial state after the private window has drained."""
     base = descriptor[2] & ((1 << 64) - 1)
-    slots = (context.world_size - 1).bit_length() + 1 if descriptor[0] == 2 else context.world_size
+    slots = (context.world_size - 1).bit_length() + 1 if descriptor[0] in (2, 5, 6) else context.world_size
     address = base + slots * context.num_heads * 2 * 128 * 128 * 4
     state = torch.empty((1, heads, 128, 128), dtype=torch.float32, device="cpu")
     copy_device_bytes(state.data_ptr(), address, state.numel() * state.element_size())
@@ -85,7 +85,12 @@ def compact_scan_batches(world):
 
 
 def read_gather_completion(descriptor):
-    address = (descriptor[2] & ((1 << 64) - 1)) + descriptor[3] - 3 * 32
+    world = len(descriptor) - 5
+    head_cap = descriptor[4]
+    signals = (world - 1).bit_length()
+    received_offset = ((signals + 1) * head_cap * 131072 + head_cap * 65536
+                       + 49152 + (5 * signals + 2) * 32)
+    address = (descriptor[2] & ((1 << 64) - 1)) + received_offset
     flags = (ctypes.c_uint32 * 24)()
     copy_device_bytes(ctypes.addressof(flags), address, ctypes.sizeof(flags))
     return f"received={flags[0]} sent={flags[8]} completed={flags[16]}"
@@ -196,7 +201,7 @@ def run(args):
     try:
         descriptor = context._shmem.host.read_context(context._shmem.handle, world)
         if (len(descriptor) != 5 + world or descriptor[0] != context._shmem.exchange_mode
-                or descriptor[0] not in (1, 2, 3, 4) or descriptor[1] != rank):
+                or descriptor[0] not in (2, 5, 6) or descriptor[1] != rank):
             raise AssertionError("expected the named forward arena descriptor")
         batches = [
             (65, (0, 65 * world)),

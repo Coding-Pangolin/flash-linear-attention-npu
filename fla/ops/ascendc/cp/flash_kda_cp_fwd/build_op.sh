@@ -34,12 +34,12 @@ from pathlib import Path
 header = Path("fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/flash_kda_cp_fwd_tiling_key.h")
 source = header.read_text()
 rows = re.findall(r"^#define (KCP_FWD_KEY_\w+) (\d+)$", source, re.M)
-assert [int(i) for _, i in rows] == list(range(24))
+assert [int(i) for _, i in rows] == list(range(23))
 arg = sys.argv[1].strip("{}")
-ids = list(range(24)) if arg in ("all", "0..23") else sorted(map(int, arg.split(",")))
-if len(ids) != len(set(ids)) or not set(ids) <= set(range(24)):
-    raise ValueError("expected unique logical IDs 0..23")
-if len(ids) < 24:
+ids = list(range(23)) if arg in ("all", "0..22") else sorted(map(int, arg.split(",")))
+if len(ids) != len(set(ids)) or not set(ids) <= set(range(23)):
+    raise ValueError("expected unique logical IDs 0..22")
+if len(ids) < 23:
     selected = ",\n            ".join(rows[i][0] for i in ids)
     prefix, suffix = source.split("ASCENDC_TPL_SEL(")
     start, end = suffix.split("ASCENDC_TPL_UI_LIST,")

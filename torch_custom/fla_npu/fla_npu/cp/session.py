@@ -1381,7 +1381,7 @@ def create_flash_kda_cp_session(*, cp_group, num_heads, local_world_size=None,
         and len({r[3] for r in topo_reports[:world // 2]}) == 1
         and len({r[3] for r in topo_reports[world // 2:]}) == 1
     )
-    if is_superpod and not same_chassis and not dual_chassis:
+    if mr_dual_chassis_bridge and is_superpod and not same_chassis and not dual_chassis:
         import warnings
         warnings.warn("KCP dual_chassis disabled: topology is not two uniform single-chassis halves", RuntimeWarning, stacklevel=2)
     # P0-2: Radix-4 auto-gating: default ON only in confirmed SuperPoD UB domain with N >= 4.

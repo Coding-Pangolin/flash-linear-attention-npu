@@ -95,9 +95,10 @@ def main() -> int:
         sess = fla_cp.create_flash_kda_cp_session(
             cp_group=group,
             num_heads=args.heads,
-            enable_training=False,
-            exchange_mode="hierarchical_scan",
-            multiroot=True,
+            config=fla_cp.FlashKdaCpSessionConfig(
+                exchange_mode="hierarchical_scan",
+                multiroot=True,
+            ),
         )
         dist.barrier(group=group)
         mem_post_sess = _snap_mem(device)

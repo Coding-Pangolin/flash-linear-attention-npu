@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify flash_kda_cp_fwd NPU build directly against the Colab L4 fla-org Triton + GPU FP64 pack.
 
-Zero deprecated environment variables: passes explicit exchange_mode and multiroot to
+Zero deprecated environment variables: passes explicit FlashKdaCpSessionConfig to
 create_flash_kda_cp_session(...).
 """
 
@@ -54,8 +54,10 @@ def main() -> None:
     sess = fla_cp.create_flash_kda_cp_session(
         cp_group=cp_group,
         num_heads=max_h,
-        exchange_mode=args.exchange_mode,
-        multiroot=(not args.no_multiroot) if args.exchange_mode == "hierarchical_scan" else False,
+        config=fla_cp.FlashKdaCpSessionConfig(
+            exchange_mode=args.exchange_mode,
+            multiroot=(not args.no_multiroot) if args.exchange_mode == "hierarchical_scan" else False,
+        ),
     )
     all_ok = True
     results = []

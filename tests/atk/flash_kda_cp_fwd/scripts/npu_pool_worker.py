@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Persistent multi-card Ascend 950DT SHMEM worker process for ATK executor (Wave 62, ABI v6).
+"""Persistent multi-card Ascend 950DT SHMEM worker process for ATK executor (ABI v6).
 
-Zero deprecated environment variables: all scheduling, multiroot, cache budget, and
-virtual local world parameters are passed explicitly to create_flash_kda_cp_session(...).
+Zero deprecated environment variables: scheduling, multiroot, cache budget, and
+virtual local world parameters pass explicitly via FlashKdaCpSessionConfig / session API.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import torch
 import torch.distributed as dist
 import torch_npu  # noqa: F401
 import fla_npu.cp as fla_cp
+from fla_npu.cp import session as sess_mod
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from flash_kda_cp_fwd_cpu import configure_cpu_threads, make_kda_cp_inputs, parse_cu_seqlens, parse_dtype
@@ -251,7 +252,6 @@ def _pid_alive(pid: int) -> bool:
 def _session_key_from_spec(spec: dict[str, Any], world: int) -> tuple[Any, ...]:
     hv = int(spec.get("HV", spec["H"]))
     cap = 64 if hv <= 64 else 128
-    enable_training = bool(spec.get("save_training", False))
     exchange_mode = str(spec.get("exchange_mode", "hierarchical_scan"))
     multiroot = spec.get("multiroot", None)
     if multiroot is not None:
@@ -270,7 +270,7 @@ def _session_key_from_spec(spec: dict[str, Any], world: int) -> tuple[Any, ...]:
             virtual_k = None
     engine = spec.get("engine", None)
     return (
-        cap, enable_training, exchange_mode, multiroot, max_cache_mb,
+        cap, exchange_mode, multiroot, max_cache_mb,
         mr_2wave, mr_force, force_fast_scan, strict_agree, virtual_k, engine,
     )
 
@@ -305,25 +305,30 @@ def main() -> None:
                 old_sess.close()
             sessions.clear()
             (
-                cap, enable_training, exchange_mode, multiroot, max_cache_mb,
+                cap, exchange_mode, multiroot, max_cache_mb,
                 mr_2wave, mr_force, force_fast_scan, strict_agree, virtual_k, engine,
             ) = skey
-            kwargs: dict[str, Any] = dict(
-                cp_group=cp_group,
-                num_heads=cap,
-                enable_training=enable_training,
+            cfg = fla_cp.FlashKdaCpSessionConfig(
                 exchange_mode=exchange_mode,
                 multiroot=multiroot,
-                max_cache_mb=max_cache_mb,
                 mr_2wave=mr_2wave,
                 mr_force=mr_force,
                 force_fast_scan=force_fast_scan,
-                strict_agree=strict_agree,
+            )
+            kwargs: dict[str, Any] = dict(
+                cp_group=cp_group,
+                num_heads=cap,
                 engine=engine,
+                max_cache_mb=max_cache_mb,
+                strict_agree=strict_agree,
+                config=cfg,
             )
             if virtual_k is not None:
-                kwargs["_virtual_local_world_size"] = virtual_k
-            sessions[skey] = fla_cp.create_flash_kda_cp_session(**kwargs)
+                sessions[skey] = sess_mod._create_flash_kda_cp_session(
+                    **kwargs, _virtual_local_world_size=virtual_k
+                )
+            else:
+                sessions[skey] = fla_cp.create_flash_kda_cp_session(**kwargs)
         return sessions[skey]
 
     srv = None

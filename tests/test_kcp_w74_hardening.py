@@ -324,7 +324,7 @@ class TestWave74DocHygiene(unittest.TestCase):
         self.assertIn("L0_C >= 256 KiB", design_doc)
         self.assertIn("arch35_v2", design_doc)
         self.assertIn("444.1M tok/s", val_doc)
-        self.assertIn("177.31.24.1", val_doc)
+        self.assertIn("NPU 0/1 Critical", val_doc)
 
 
 if __name__ == "__main__":

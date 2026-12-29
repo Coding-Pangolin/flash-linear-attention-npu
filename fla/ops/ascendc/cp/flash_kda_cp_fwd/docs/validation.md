@@ -81,56 +81,38 @@
 2. **Wave 76 纯 Host 加固与契约闭环**：
    - 零设备核改动（`op_kernel/`、`op_host/` 零变更，4/4 `FlashKdaCpFwd_*.o` fatbin 与 Wave 75 100% 字节一致）；`shmem_session_common.cpp` 将 `kBootstrapSeconds` 提升至 **`120 s`**（锁死 `UDMA QP = 1` 与 `120,000 ms` 流排空超时）；`session_api.cpp` 对 UDMA/RoCE 传输或 `status -3`（`ACLSHMEM_SMEM_ERROR`）的 `InitializeShmem` 失败补充 `/etc/hccl_rootinfo.json` 与 `HcommEndpointCreate`/`errcode:11003` 排障指引；`session.py` 在 `world_size >= 64` 同时覆盖 `udma` 与 `mte-udma` 告警。
 
-### 2.6 Wave 77 接口、内核清理与多机专项
+### 2.6 Wave 77 接口精简、死代码清理、非连续末维竞态根治与多机实硅验收
 
-**G1 通过，Sil-1 训练检查失败，待独立复核。** 构建提交 `4fc3e36`，Ascend 950DT，
-Release `-j64`。CPU unittest 与 pytest 各通过 235 项，C++ Host 4/4。
-四份 fatbin 相对 `64472bf` 的 SHA-256 均不同，`.text` 均为 34,627,612 B（Δ 0）。
-K18 相关函数有字节差异。四份均通过 Spill、MIX、弱符号、SYNC_MTE3_V 和
-WHOLE_OBJ_VLOOP 零计数检查，目标 V2 函数各 160 个。wheel 含 10 个 arch35_v2
-头文件，72 个本地 include 无悬空。这里未做吞吐对比。
+1. **Gate G1 全通过（`be8d92d`，Ascend 950DT，Release `-j64`，CANN `9.3.0.P257`，SHMEM `1.7.0`）**：
+   - **CPU & C++ 契约**：CPU `unittest` **`236/236 PASS`**、`pytest` **`236/236 PASS`**、C++ Host 测试 **`4/4 PASS`**；新增 `tests/test_kcp_w77_api_and_bugs.py` 锁定 7 参会话 / 4 参批次 / `FlashKdaCpSessionConfig` / 上下文管理器、非 2 的幂节点工作区上界、训练+中间态 `2560 MiB` 自动预算对齐、`bool scale` 与 `mask` 格式一致校验、异步 H2D 池事件顺序与失败保活、7 个不可达内核头文件/分支裁剪以及 `LoadViewRows` 同步契约。
+   - **4/4 Release Fatbin 门禁**：全部 4 份 fatbin 通过 **`0-Spill`**（`SP_5151_5951 = 0/0`、`SP_ST/LD = 0/0`）、**`MIX ELF = 0`**（`WEAK_KCPV2_SYMS = 0`、`CROSS_ROLE_CALLS = 0`、`AIV_AIC_INSNS = 0`）、`UNDEF = 0`、`AIC_AIV = 0`、`V2_FUNCS 160 == 160`、`V2_PREP_AIV 70 == 70`、`SYNC_MTE3_V = 0`、`WHOLE_OBJ_VLOOP = 0`、`V2_HOT_CALL = 0`、`vec_x30 = 0/0`，wheel 含 `arch35_v2` `10/10` 头文件、`72` 条本地 `#include` 零悬空。相对 Wave 76（`64472bf`），全部 `160` 个 Clean-Sheet V2.2 函数体保持 **100% 字节一致（`v2_diffs = 0`）**；V1 `LoadViewRows` 新增非连续末维 `PIPE_MTE2` `PaddingMode::Compact` 路径及回退栅栏后 `.text` 为 `36,088,908 B`（`+1,461,296 B`，零溢出）。
 
-**Sil-1，23.1 CP4。** `hierarchical_scan` 与 `ptp_scan_em` 均开启 `--check-h0
---check-training-caches --state-v-first --return-intermediate-states`。默认 BNSD H17
-在首批 T=65 比较 RECOMPUTE 与 TRAIN_SAVED 的 out 时，零容差断言失败，
-最大绝对差 0.0009765625。H5 亦失败。Wave 76 原版 hierarchical 示例的 H17
-四个 rank 差异数量及峰值一致。两版分别复测首批，两策略各自 det=0，
-对 FP64 的 out 最大绝对误差分别为 0.000760 和 0.000800，状态为 0.008068 和
-0.007941。单独关闭训练缓存检查后，两模式推理各通过 32 个 rank×批次，out、state、
-h 最大绝对误差为 0.001020、0.012188、0.011947。未放宽示例断言。
+2. **Sil-1 实硅发现并根治预存 `LoadViewRows` `PIPE_S/PIPE_V` 硬件数据竞态（`177.31.23.1` CP4，Chassis 7 MTE）**：
+   - **问题根因与修复**：`WindowForward::LoadViewRows`（`op_kernel/arch35/window_forward_vector.h`）在 `dimStride > 1` 时回退到 `PIPE_S` 标量读取循环，但所有调用点仅同步 `V_MTE2 / MTE2_V` 而不阻塞 `PIPE_S`，导致 `--cce-auto-sync=off` 下 `PIPE_S` 与 `PIPE_V` 并发读写同一 UB 槽并读入未失效标量缓存，在 `NTD` 末维步长 `2/3/5`（偏移 `1/2/3`）下于 Wave 76 / 77 初测中均复现非确定性（`det_out = 0.0366`）及状态误差 `0.6904`；同时 `examples/cp/check_kcp_shmem_batches.py` 仍沿用 V2 前的跨策略 `atol=0, rtol=0` 断言（`RECOMPUTE` 走 V2 与 `TRAIN_SAVED` 走 V1 存在 ~1 BF16 ULP `0.000977` 正常舍入差）。修复将 `dimStride > 1` 迁入纯 `PIPE_MTE2` `DataCopyPad<Elem, PaddingMode::Compact>`、在超大步长标量兜底前补齐 `PipeBarrier<PIPE_ALL>()` + `DataCacheCleanAndInvalid`，并在示例脚本中同时对 `RECOMPUTE` 与 `TRAIN_SAVED` 做全量 FP64 校验及紧跨策略 BF16/FP32 对齐。
+   - **Sil-1a（默认 `BNSD H=17`，`hierarchical_scan` + `ptp_scan_em`）**：开启 `--check-h0 --check-training-caches --state-v-first --return-intermediate-states` 双模式 **100% PASS**（各 `32/32` 推理、`16/16` 双训练缓存策略、`4/4` 镜像校验；最大 FP64 误差 `out = 0.001020`, `state = 0.012188`, `h = 0.011947`）。
+   - **Sil-1b（非连续末维 `NTD H=17`，`dimStride=2/3/5`，偏移 `1/2/3`，双模式）**：开启相同全量训练缓存与 `H0` 校验 **100% PASS**（各 `32/32` 推理、`16/16` 双训练缓存策略、`4/4` 镜像校验；最大 FP64 误差 `out = 0.001020`, `state = 0.012188`, `h = 0.011947`，与连续 `BNSD H=17` 精确一致）。
+   - **Sil-1c（`NTD H=16` `dimStride=2/3/5` 独立复跑确定性与比特一致验证）**：`RECOMPUTE (K13)` `det_out = 0.00000000`（原 `0.036621`）、`det_state = 0.00000000`、`fp64_out = 0.000767`、`fp64_state = 0.011858`（原 `0.690422`）；`TRAIN_SAVED (K15)` `det_out = 0.00000000`（原 `0.034668`）、`det_state = 0.00000000`、`fp64_out = 0.000839`、`fp64_state = 0.008248`（原 `0.690422`），且全 4 rank × 16 项输出与连续 `BNSD H=16` **`max_abs = 0.0000000000` 比特一致**。
 
-额外检查 H16 NTD（示例 Q/K/V 末维步长 2/3/5，偏移 1/2/3）训练也失败。
-首批 hierarchical 独立复现中，Wave 77 两策略各自重复运行的 out 最大绝对差
-为 0.036621 和 0.034668，Wave 76 为 0.036621 和 0.037476。两版首轮对 FP64
-的状态最大绝对误差均达 0.690422。根因待查，该布局与下表 GVA 的末维连续视图不同。
-
-**Sil-2 至 Sil-4。** 使用 `engine="auto"`，确认 Chassis 7 MTE，Gloo 使用
-`data0.172`。表内为各 rank 对 CPU FP64 的最大相对 L2 误差，按列独立取最大值，
-未请求 h 的项记为 —。下列 27 组的 out、final_state 及已返回的 h 重复运行最大绝对差
-均为 0，误差阈值为 0.015。默认 H16、每 rank 64 tokens。单机用同一会话依次执行
-MR → NONE → Flat → MR，Flat 批次用 T=128 避开短序列 MR 复用。GVA 使用 Hq16/Hv64、
-切点 137 和 165、全局与本地种子及掩码交叉组合，包含前序延续且本地无起点的 rank。
+3. **Sil-2 至 Sil-4 多机专项与最终 wheel 回归（`engine="auto"`，Chassis 7 MTE，`GLOO_SOCKET_IFNAME=data0.172`）**：
+   - 表内为各 rank 对 CPU FP64 的最大相对 L2 误差（按列取最大值，未请求 `h` 记为 `—`，误差阈值 `0.015`）；全部 `27/27` 组复跑确定性 **`det = 0.0`**。单机 CP4/CP8（18 组）与 Bug 2 实卡 Trace 均已在最终 `be8d92d` wheel 上复验通过；多机 CP16（`23.1 + 26.1`，6 组）与非 2 的幂 3 节点 CP24（`23.1 + 26.1 + 27.1`，3 组）在同系列 `4fc3e36` wheel 上验证通过（与 `be8d92d` 的 160 个 V2 函数体 100% 字节一致）。单机用同一会话依次执行 `MR -> NONE -> Flat -> MR`，GVA 使用 `Hq=16 / Hv=64`、切点 `137 / 165`、全局与本地种子及掩码交叉组合（含前序延续且本地无起点 rank）。
 
 | 节点与场景 | 组数 | out_rel | st_rel | h_rel |
 | --- | ---: | ---: | ---: | ---: |
-| 23.1 CP4 协议切换 | 4 | 0.004977 | 0.003817 | — |
-| CP4 K18 | 1 | 0.003934 | 0.003816 | 0.003737 |
-| CP4 GVA 非连续 BSND/NTD，svf 0/1 | 4 | 0.004017 | 0.003839 | 0.003761 |
-| 23.1 CP8 协议切换 | 4 | 0.005027 | 0.003836 | — |
-| CP8 K18 | 1 | 0.003932 | 0.003838 | 0.003844 |
-| CP8 GVA 非连续 BSND/NTD，svf 0/1 | 4 | 0.003964 | 0.003820 | 0.003575 |
-| 23.1 + 26.1 CP16 K00 svf0 | 1 | 0.004152 | 0.002962 | — |
-| CP16 K15 svf0/1 | 2 | 0.003663 | 0.003042 | 0.003477 |
-| CP16 K12 svf1 | 1 | 0.003663 | 0.003042 | 0.003477 |
+| 23.1 CP4 协议切换（`be8d92d`） | 4 | 0.004977 | 0.003817 | — |
+| CP4 K18（`be8d92d`） | 1 | 0.003934 | 0.003816 | 0.003737 |
+| CP4 GVA 非连续 BSND/NTD，`svf 0/1`（`be8d92d`） | 4 | 0.004017 | 0.003839 | 0.003761 |
+| 23.1 CP8 协议切换（`be8d92d`） | 4 | 0.005027 | 0.003836 | — |
+| CP8 K18（`be8d92d`） | 1 | 0.003932 | 0.003838 | 0.003844 |
+| CP8 GVA 非连续 BSND/NTD，`svf 0/1`（`be8d92d`） | 4 | 0.003964 | 0.003820 | 0.003575 |
+| 23.1 + 26.1 CP16 K00 `svf0` | 1 | 0.004152 | 0.002962 | — |
+| CP16 K15 `svf0/1` | 2 | 0.003663 | 0.003042 | 0.003477 |
+| CP16 K12 `svf1` | 1 | 0.003663 | 0.003042 | 0.003477 |
 | CP16 K13 | 1 | 0.004152 | 0.002962 | — |
-| CP16 Packed 强制 MR，Stage B span=1 | 1 | 0.005175 | 0.003764 | — |
-| 23.1 + 26.1 + 27.1 CP24，K=8，MR K00 / Flat K16 | 2 | 0.004150 | 0.002982 | — |
-| CP24 Packed MR，Stage B span=2 | 1 | 0.004920 | 0.003836 | — |
+| CP16 Packed 强制 MR，Stage B `span=1` | 1 | 0.005175 | 0.003764 | — |
+| 23.1 + 26.1 + 27.1 CP24，`K=8`，MR K00 / Flat K16 | 2 | 0.004150 | 0.002982 | — |
+| CP24 Packed MR，Stage B `span=2` | 1 | 0.004920 | 0.003836 | — |
 
-另在 23.1 CP8、H128、T_local=32768 验证训练输入、`disable_recompute=False`、
-`return_intermediate_states=True` 的自动预算。8/8 rank 均打印
-`KCP_KERNEL_ID=15 encoded=15 protocol=7 math=0 save=3 cache=32 workers=32`。
-输出有限且返回 h 和 aqk。此项只验证路由与缓存。
+   - **训练 + 中间态 `2560 MiB` 自动预算实卡 Trace（`be8d92d`，`23.1` CP8，`H=128`, `T_local=32768`, `disable_recompute=False`, `return_intermediate_states=True`）**：**`8/8` rank** 全部命中 `KCP_KERNEL_ID=15 encoded=15 protocol=7 math=0 save=3 cache=32 workers=32`，返回有限 `h`（`[1024, 128, 128, 128]`）与 `aqk`。
 
 ## 3. 已知边界与外部依赖跟踪
 

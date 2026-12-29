@@ -101,3 +101,15 @@ class Wave77(unittest.TestCase):
                       "GetSliceMteParallel(", "PutSliceRangeMteNoBarrier(", "TransposeHalfStateNdBf16("):
             self.assertNotIn(token, source)
         self.assertNotIn("directRelay", (kernel / "forward_schedule.h").read_text())
+
+    def test_load_view_rows_strided_sync(self):
+        source = (ROOT / "fla/ops/ascendc/cp/flash_kda_cp_fwd/op_kernel/arch35/window_forward_vector.h").read_text()
+        start = source.index("::LoadViewRows(")
+        end = source.index("::BindTaskVarlen(", start)
+        body = source[start:end]
+        self.assertIn("dimStride > 1 && dimStride - 1 <= 0xffffffffU / sizeof(Elem)", body)
+        self.assertIn("dst[i * Cols], src[offset + i * tokenStride]", body)
+        barrier_pos = body.index("AscendC::PipeBarrier<PIPE_ALL>();")
+        scalar_pos = body.index("src.GetValue(")
+        self.assertLess(barrier_pos, scalar_pos)
+        self.assertIn("DataCacheCleanAndInvalid<Elem, AscendC::CacheLine::ENTIRE_DATA_CACHE", body[barrier_pos:scalar_pos])

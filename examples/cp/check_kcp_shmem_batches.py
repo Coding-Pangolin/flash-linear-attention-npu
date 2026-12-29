@@ -119,13 +119,14 @@ def check_training_caches(rank, layout, cases, oracle, owner, state_v_first, saf
                 raise AssertionError("a required training cache was omitted")
             if any(cache is not None for cache in small[5:11]):
                 raise AssertionError("recompute mode allocated one of its six omitted caches")
+            small = type(small)(*(None if tensor is None else tensor.cpu() for tensor in small))
             full = type(full)(*(tensor.cpu() for tensor in full))
-            for a, b in zip((*small[:5], *small[11:]), (*full[:5], *full[11:])):
-                torch.testing.assert_close(a.cpu(), b, atol=0, rtol=0)
-            for state in (full.H0, full.h, full.final_state):
+            for state in (small.H0, small.final_state, full.H0, full.h, full.final_state):
                 if not state.is_contiguous():
                     raise AssertionError("public states must use contiguous storage")
             if state_v_first:
+                small = small._replace(H0=small.H0.transpose(-1, -2),
+                                       final_state=small.final_state.transpose(-1, -2))
                 full = full._replace(H0=full.H0.transpose(-1, -2), h=full.h.transpose(-1, -2),
                                      final_state=full.final_state.transpose(-1, -2))
             heads, tokens = local[0].shape[1:3]
@@ -134,24 +135,50 @@ def check_training_caches(rank, layout, cases, oracle, owner, state_v_first, saf
             scalar = (1, heads, tokens)
             shapes = ((1, heads, 128, 128), matrix, matrix, vector, vector, vector, vector, vector,
                       (batch.metadata.num_chunks, heads, 128, 128), vector, vector, scalar, scalar, scalar)
-            for name, tensor, shape in zip(full._fields[2:], full[2:], shapes):
+            if small.out.shape != full.out.shape or small.out.dtype != full.out.dtype:
+                raise AssertionError(f"out mismatch: {small.out.shape}/{small.out.dtype} vs {full.out.shape}/{full.out.dtype}")
+            if small.final_state.shape != full.final_state.shape or small.final_state.dtype != full.final_state.dtype:
+                raise AssertionError("final_state shape/dtype mismatch between save policies")
+            for name, s_tensor, f_tensor, shape in zip(full._fields[2:], small[2:], full[2:], shapes):
                 dtype = torch.float32 if name in ("H0", "gk", "q_rstd", "k_rstd", "beta_eff") else torch.bfloat16
-                if tensor.shape != shape or tensor.dtype != dtype:
-                    raise AssertionError(f"{name} has shape {tensor.shape} and dtype {tensor.dtype}")
-            out = full.out.unsqueeze(0) if layout in ("TND", "NTD") else full.out
-            torch.testing.assert_close(out.double(), expected_out, atol=0.005, rtol=0.005)
-            torch.testing.assert_close(full.final_state.double(), expected_state, atol=0.02, rtol=0.02)
-            if batch.metadata.pre_num_ranks:
-                torch.testing.assert_close(full.H0.double(), expected_h0, atol=0.02, rtol=0.02)
-            else:
-                torch.testing.assert_close(full.H0, torch.zeros_like(full.H0), atol=0, rtol=0)
+                for tag, tensor in (("full", f_tensor), ("small", s_tensor)):
+                    if tensor is not None and (tensor.shape != shape or tensor.dtype != dtype):
+                        raise AssertionError(f"{tag}.{name} has shape {tensor.shape} and dtype {tensor.dtype}")
+            # RECOMPUTE may dispatch V2 while TRAIN_SAVED dispatches V1; validate both against FP64
+            # and enforce tight cross-policy BF16/FP32 agreement rather than bit-exact equality.
+            policy_tols = {
+                "out": (0.005, 0.005),
+                "final_state": (0.02, 0.02),
+                "H0": (0.02, 0.02),
+                "aqk": (0.005, 0.025),
+                "akk": (0.005, 0.025),
+                "q_hat": (0.005, 0.005),
+                "k_hat": (0.005, 0.005),
+                "q_rstd": (1e-5, 1e-4),
+                "k_rstd": (1e-5, 1e-4),
+                "beta_eff": (1e-5, 1e-4),
+            }
+            for name, (atol, rtol) in policy_tols.items():
+                torch.testing.assert_close(getattr(small, name).double(), getattr(full, name).double(),
+                                           atol=atol, rtol=rtol)
             start, end = rank * tokens, (rank + 1) * tokens
             boundaries = batch.metadata.global_cu_seqlens
             a_log = alpha.cpu()
-            oracle.check_saved_matrices(oracle, raw_inputs, a_log, boundaries, start, end, full.aqk, full.akk)
-            prepare = dict(q_hat=full.q_hat, k_hat=full.k_hat, q_rstd=full.q_rstd, k_rstd=full.k_rstd,
-                           beta_eff=full.beta_eff)
-            oracle.check_saved_prepare(tuple(tensor[:, :, start:end] for tensor in raw_inputs), prepare)
+            local_raw = tuple(tensor[:, :, start:end] for tensor in raw_inputs)
+            for result in (small, full):
+                res_out = result.out.unsqueeze(0) if layout in ("TND", "NTD") else result.out
+                torch.testing.assert_close(res_out.double(), expected_out, atol=0.005, rtol=0.005)
+                torch.testing.assert_close(result.final_state.double(), expected_state, atol=0.02, rtol=0.02)
+                if batch.metadata.pre_num_ranks:
+                    torch.testing.assert_close(result.H0.double(), expected_h0, atol=0.02, rtol=0.02)
+                else:
+                    torch.testing.assert_close(result.H0, torch.zeros_like(result.H0), atol=0, rtol=0)
+                oracle.check_saved_matrices(oracle, raw_inputs, a_log, boundaries, start, end,
+                                            result.aqk, result.akk)
+                prepare = dict(q_hat=result.q_hat, k_hat=result.k_hat, q_rstd=result.q_rstd,
+                               k_rstd=result.k_rstd, beta_eff=result.beta_eff)
+                oracle.check_saved_prepare(local_raw, prepare)
+            out = full.out.unsqueeze(0) if layout in ("TND", "NTD") else full.out
             oracle.check_saved_activations(oracle, raw_inputs, a_log, boundaries, start, end,
                                     dict(gk=full.gk, qg=full.qg, kg=full.kg))
             oracle.check_saved_states(oracle, raw_inputs, a_log, boundaries, start, end, full.h, full.v_new,

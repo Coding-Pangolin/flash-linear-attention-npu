@@ -583,7 +583,20 @@ template<uint32_t Cols, typename Elem>
 				AscendC::DataCopyPad(dst, src[offset], copy, padding);
 				return;
 			}
+			if (dimStride > 1 && dimStride - 1 <= 0xffffffffU / sizeof(Elem)) {
+				const AscendC::DataCopyExtParams copy{static_cast<uint16_t>(Cols), sizeof(Elem),
+					static_cast<uint32_t>((dimStride - 1) * sizeof(Elem)), 0, 0};
+				// Keep non-unit last-dim strided loads on PIPE_MTE2 so callers' V_MTE2/MTE2_V fences stay valid.
+				for (uint32_t i = 0; i < rows; ++i) {
+					AscendC::DataCopyPad<Elem, AscendC::PaddingMode::Compact>(
+						dst[i * Cols], src[offset + i * tokenStride], copy, padding);
+				}
+				return;
+			}
 		}
+		AscendC::PipeBarrier<PIPE_ALL>();
+		AscendC::DataCacheCleanAndInvalid<Elem, AscendC::CacheLine::ENTIRE_DATA_CACHE,
+			AscendC::DcciDst::CACHELINE_OUT>(src);
 		for (uint32_t i = 0; i < rows; ++i) {
 			for (uint32_t j = 0; j < Cols; ++j) {
 				dst.SetValue(i * Cols + j, src.GetValue(offset + i * tokenStride + j * dimStride));

@@ -102,7 +102,8 @@ One submission thread per worker owns the session from creation through
 context construction, forward submission, completion checks, and close.
 `_forward()`, `check_completion()`, and `close()` serialize on `_submit_lock`
 (re-checking `handle is None` inside the lock); `close()` clears `_bounds_h2d`
-in a `finally:` block. Calling `flash_kda_cp`, session properties, `check_completion`,
+in a `finally:` block once `handle` is cleared (retaining the pool if drain
+fails with a live handle). Calling `flash_kda_cp`, session properties, `check_completion`,
 or `build_flash_kda_cp_context` on a closed session consistently raises `RuntimeError`.
 
 The native **Host ABI v6** lends the Stable launcher an exclusive workspace slot

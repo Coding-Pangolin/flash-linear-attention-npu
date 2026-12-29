@@ -1,5 +1,10 @@
 # 前向代码导读
 
+Wave 77 的 [接口示例](api.md) 展示了如何在 `with` 中传入冻结的
+`FlashKdaCpSessionConfig`。审查时可用 `tests/test_kcp_w77_api_and_bugs.py`
+核对 7 参会话、4 参批次、保存策略与异步池生命周期。设备端只保留 L1 summary
+路径，移除了未编译的旧头文件及多 QP 分支，保留 Stage B 折叠和 MTE 广播。
+
 1. **Python CP 包**（[torch_custom/fla_npu/fla_npu/cp](../../../../../../torch_custom/fla_npu/fla_npu/cp)）：
    - `session.py` 管理 wheel 内的原生 Host ABI v6 SHMEM 会话、27-word 协议协商、`MultiRoot` / `FastScan` / `Stream` 路由、V2-aware 内存估算（`estimate_flash_kda_cp_memory_bytes`）以及线程安全的提交与关闭生命周期。
    - `context.py` 计算每批连续/Packed CP 切分、`local_cu_seqlens` 异步 H2D 池与批次通信策略。

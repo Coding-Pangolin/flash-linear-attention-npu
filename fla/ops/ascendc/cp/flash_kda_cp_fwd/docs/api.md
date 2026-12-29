@@ -9,14 +9,23 @@ and may use fewer heads than the session reserves. Read the ceiling from
 `session.capacity_heads`. An optional `control_group=` must be a CPU Gloo
 group with the same ranks in CP order. The caller retains ownership.
 
-All ranks must agree on the session policy. The core options are
-`cp_group`, `num_heads`, `control_group`, `max_cache_mb` and `strict_agree`.
+All ranks must agree on the seven keyword arguments shown below. The frozen
+`FlashKdaCpSessionConfig` is exported by both `fla_npu.cp` and `fla_npu.ops.ascendc`.
+Omitting `config` selects its defaults. The context manager closes the session on exit.
 
 ```python
-session = create_flash_kda_cp_session(
-    cp_group=group, num_heads=64, control_group=gloo_group,
-    max_cache_mb=None, strict_agree=False,
+from fla_npu.cp import (
+    FlashKdaCpSessionConfig, build_flash_kda_cp_context, create_flash_kda_cp_session,
 )
+
+config = FlashKdaCpSessionConfig(exchange_mode="hierarchical_scan", mr_stageb_prune=True)
+with create_flash_kda_cp_session(
+    cp_group=group, num_heads=64, control_group=gloo_group, engine="auto",
+    max_cache_mb=None, strict_agree=False, config=config,
+) as session:
+    dense = build_flash_kda_cp_context(session=session, tokens_per_rank=T)
+    packed = build_flash_kda_cp_context(cu_seqlens, session=session, cu_seqlens_cpu=host_cuts)
+    # Submit forwards on the session stream before leaving this block.
 ```
 
 | Keyword | Default | Effect |
@@ -24,9 +33,9 @@ session = create_flash_kda_cp_session(
 | `max_cache_mb` | `None` | Automatic sizing: `5120 MiB` for `INFER` / `RECOMPUTE` and `2560 MiB` for saved-state MR (`TRAIN_SAVED` / `INFER_H`). An integer in `[64, 8192]` sets an explicit workspace ceiling in MiB that is honored directly without silent clamping. |
 | `strict_agree` | `False` | Explicit `bool` (`None` raises `ValueError`). `False` validates locally with zero per-batch Gloo; `True` enables cross-rank agreement on context build and forward protocol (`PROTOCOL_WORDS = 27`). |
 | `engine` | `"auto"` | Select transport from physical topology (`mte` on confirmed single-chassis SuperPoD, otherwise `mte-udma`). |
-| `exchange_mode` | `"hierarchical_scan"` | Choose a session window from the ABI v6 Log-Slot strategy table below. |
-| `multiroot` | `None` | Enable MultiRoot (`MR`) for `hierarchical_scan` by default (single-node `CP4`/`CP8` and multi-node `CP>=4`). Other modes default to off. |
-| `local_world_size` | inferred | Specify a positive divisor of CP size for contiguous physical node groups. |
+| `config.exchange_mode` | `"hierarchical_scan"` | Choose a session window from the ABI v6 Log-Slot strategy table below. |
+| `config.multiroot` | `None` | Enable MultiRoot (`MR`) for `hierarchical_scan` by default (single-node `CP4`/`CP8` and multi-node `CP>=4`). Other modes default to off. |
+| `config.local_world_size` | inferred | Specify a positive divisor of CP size for contiguous physical node groups. |
 
 ### Workspace budget & routing defaults
 
@@ -103,9 +112,13 @@ sealing and draining the session (`aclrtSynchronizeStreamWithTimeout` uses a
 rejected before borrowing the slot. `current_epoch`, `max_safe_epoch`, and
 `epoch_headroom` read host state without synchronizing the device.
 
-Use `build_flash_kda_cp_context(None, session=session, tokens_per_rank=T)`
+`build_flash_kda_cp_context(cu_seqlens=None, *, session, tokens_per_rank=None, cu_seqlens_cpu=None)`
+requires a positive integer `tokens_per_rank` when `cu_seqlens` is omitted or `None`.
+Use `build_flash_kda_cp_context(session=session, tokens_per_rank=T)`
 for a single dense sequence spanning all ranks, or pass `cu_seqlens` (and optional
 host mirror `cu_seqlens_cpu`) for equal contiguous packed batches.
+The caller must ensure the mirror matches the device boundaries. Only the memory
+estimator takes `max_tokens_per_rank` and `enable_training`.
 
 The Torch entry is `flash_kda_cp(..., cp_context=batch)` and returns
 `FlashKdaCpFwdResult` (`out`, `final_state`, and 14 optional cache fields:

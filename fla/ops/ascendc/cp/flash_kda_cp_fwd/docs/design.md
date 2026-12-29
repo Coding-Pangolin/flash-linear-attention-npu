@@ -1,5 +1,18 @@
 # FlashKdaCpFwd 设计文档
 
+## Wave 77 session and batch contract
+
+The seven session arguments separate group ownership, capacity, transport, cache and
+agreement from the frozen scheduling options in `FlashKdaCpSessionConfig`.
+The four batch arguments describe packed boundaries or an explicit dense shard length.
+See [the context manager example](api.md). A failed drain with a live handle retains
+the pinned bounds pool. Each asynchronous copy requires an event before submission.
+
+For training, requesting intermediate states selects `TRAIN_SAVED` even when
+`disable_recompute=False`. Saved MR then requires capability level 2 and uses the
+2560 MiB automatic budget. The hierarchical workspace path requires both a power-of-two
+local group and a power-of-two node count of at least two.
+
 ## Host contract
 
 The signed exchange attribute keeps protocol bits `0–49` (bit 7 carries
@@ -159,7 +172,7 @@ C++ 适配层（`acl_meta.h`、`exec.h`、`stable_flash_kda_cp_fwd.cpp`）对 `a
 
 ## 5. 工程门禁与验证约束
 
-1. **构建与打包门禁**：`build_op.sh` 校验 23-Key `[0..22]`；`CMakeLists.txt` 与 `cmake/func.cmake` 完整打包 `arch35/` + `arch35_v2/` + `fallback/`，wheel 内 OPP 源码 `0` 悬空 `#include "..."`。
+1. **构建与打包门禁**：`build_op.sh` 校验 23-Key `[0..22]`；`CMakeLists.txt` 与 `cmake/func.cmake` 完整打包 `arch35/` + `arch35_v2/`，wheel 内 OPP 源码 `0` 悬空 `#include "..."`。
 2. **二进制质量红线**：4/4 dtype fatbin 经 `llvm-objdump` 核验 `0` 栈溢出（`0-Spill`）、`MIX ELF = 0`（无 AIC 误含 AIV 指令、无未定义符号）、`V2_FUNCS 160 == 160`。
 3. **内存与同步门禁**：`mssanitizer` 4 工具（`memcheck` / `racecheck` / `synccheck` / `initcheck`）`0 ERROR`。
 4. **精度与确定性门禁**：23-Key 70-case ATK FP64 精度矩阵全通过 + 20-case L4 脏 HBM 确定性 `det == 0.0`。

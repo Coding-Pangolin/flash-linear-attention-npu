@@ -81,6 +81,57 @@
 2. **Wave 76 纯 Host 加固与契约闭环**：
    - 零设备核改动（`op_kernel/`、`op_host/` 零变更，4/4 `FlashKdaCpFwd_*.o` fatbin 与 Wave 75 100% 字节一致）；`shmem_session_common.cpp` 将 `kBootstrapSeconds` 提升至 **`120 s`**（锁死 `UDMA QP = 1` 与 `120,000 ms` 流排空超时）；`session_api.cpp` 对 UDMA/RoCE 传输或 `status -3`（`ACLSHMEM_SMEM_ERROR`）的 `InitializeShmem` 失败补充 `/etc/hccl_rootinfo.json` 与 `HcommEndpointCreate`/`errcode:11003` 排障指引；`session.py` 在 `world_size >= 64` 同时覆盖 `udma` 与 `mte-udma` 告警。
 
+### 2.6 Wave 77 接口、内核清理与多机专项
+
+**G1 通过，Sil-1 训练检查失败，待独立复核。** 构建提交 `4fc3e36`，Ascend 950DT，
+Release `-j64`。CPU unittest 与 pytest 各通过 235 项，C++ Host 4/4。
+四份 fatbin 相对 `64472bf` 的 SHA-256 均不同，`.text` 均为 34,627,612 B（Δ 0）。
+K18 相关函数有字节差异。四份均通过 Spill、MIX、弱符号、SYNC_MTE3_V 和
+WHOLE_OBJ_VLOOP 零计数检查，目标 V2 函数各 160 个。wheel 含 10 个 arch35_v2
+头文件，72 个本地 include 无悬空。这里未做吞吐对比。
+
+**Sil-1，23.1 CP4。** `hierarchical_scan` 与 `ptp_scan_em` 均开启 `--check-h0
+--check-training-caches --state-v-first --return-intermediate-states`。默认 BNSD H17
+在首批 T=65 比较 RECOMPUTE 与 TRAIN_SAVED 的 out 时，零容差断言失败，
+最大绝对差 0.0009765625。H5 亦失败。Wave 76 原版 hierarchical 示例的 H17
+四个 rank 差异数量及峰值一致。两版分别复测首批，两策略各自 det=0，
+对 FP64 的 out 最大绝对误差分别为 0.000760 和 0.000800，状态为 0.008068 和
+0.007941。单独关闭训练缓存检查后，两模式推理各通过 32 个 rank×批次，out、state、
+h 最大绝对误差为 0.001020、0.012188、0.011947。未放宽示例断言。
+
+额外检查 H16 NTD（示例 Q/K/V 末维步长 2/3/5，偏移 1/2/3）训练也失败。
+首批 hierarchical 独立复现中，Wave 77 两策略各自重复运行的 out 最大绝对差
+为 0.036621 和 0.034668，Wave 76 为 0.036621 和 0.037476。两版首轮对 FP64
+的状态最大绝对误差均达 0.690422。根因待查，该布局与下表 GVA 的末维连续视图不同。
+
+**Sil-2 至 Sil-4。** 使用 `engine="auto"`，确认 Chassis 7 MTE，Gloo 使用
+`data0.172`。表内为各 rank 对 CPU FP64 的最大相对 L2 误差，按列独立取最大值，
+未请求 h 的项记为 —。下列 27 组的 out、final_state 及已返回的 h 重复运行最大绝对差
+均为 0，误差阈值为 0.015。默认 H16、每 rank 64 tokens。单机用同一会话依次执行
+MR → NONE → Flat → MR，Flat 批次用 T=128 避开短序列 MR 复用。GVA 使用 Hq16/Hv64、
+切点 137 和 165、全局与本地种子及掩码交叉组合，包含前序延续且本地无起点的 rank。
+
+| 节点与场景 | 组数 | out_rel | st_rel | h_rel |
+| --- | ---: | ---: | ---: | ---: |
+| 23.1 CP4 协议切换 | 4 | 0.004977 | 0.003817 | — |
+| CP4 K18 | 1 | 0.003934 | 0.003816 | 0.003737 |
+| CP4 GVA 非连续 BSND/NTD，svf 0/1 | 4 | 0.004017 | 0.003839 | 0.003761 |
+| 23.1 CP8 协议切换 | 4 | 0.005027 | 0.003836 | — |
+| CP8 K18 | 1 | 0.003932 | 0.003838 | 0.003844 |
+| CP8 GVA 非连续 BSND/NTD，svf 0/1 | 4 | 0.003964 | 0.003820 | 0.003575 |
+| 23.1 + 26.1 CP16 K00 svf0 | 1 | 0.004152 | 0.002962 | — |
+| CP16 K15 svf0/1 | 2 | 0.003663 | 0.003042 | 0.003477 |
+| CP16 K12 svf1 | 1 | 0.003663 | 0.003042 | 0.003477 |
+| CP16 K13 | 1 | 0.004152 | 0.002962 | — |
+| CP16 Packed 强制 MR，Stage B span=1 | 1 | 0.005175 | 0.003764 | — |
+| 23.1 + 26.1 + 27.1 CP24，K=8，MR K00 / Flat K16 | 2 | 0.004150 | 0.002982 | — |
+| CP24 Packed MR，Stage B span=2 | 1 | 0.004920 | 0.003836 | — |
+
+另在 23.1 CP8、H128、T_local=32768 验证训练输入、`disable_recompute=False`、
+`return_intermediate_states=True` 的自动预算。8/8 rank 均打印
+`KCP_KERNEL_ID=15 encoded=15 protocol=7 math=0 save=3 cache=32 workers=32`。
+输出有限且返回 h 和 aqk。此项只验证路由与缓存。
+
 ## 3. 已知边界与外部依赖跟踪
 
 - **SHMEM 1.7.0 `CP64` UDMA 建链与 `/etc/hccl_rootinfo.json`**：Wave 76 已将 `kBootstrapSeconds` 提升至 `120 s`（锁死 `QP = 1`）并覆盖 `udma`/`mte-udma` `RuntimeWarning`；生产容器需挂载/预置 `/etc/hccl_rootinfo.json` 以消除 `+11.6–11.9 s` DCMI 回退（单框全互联 SuperPoD 优先使用 `engine="mte"`），待上游 SHMEM 1.7.0 稀疏 peer UDMA 树落地后可将 `CP64` QP 数从 `4,032 -> 236` 进一步压缩建链耗时。

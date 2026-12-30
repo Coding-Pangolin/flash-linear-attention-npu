@@ -2,7 +2,7 @@
 
 当前验证以 Ascend 950DT（`DAV_3510`、CANN `9.3.0.P257`、SHMEM `1.7.0`）单算子 `FLA_NPU_OPS=flash_kda_cp_fwd` Release wheel（Host ABI v6、23-Key `[0..22]`、Clean-Sheet V2.2 + MultiRoot）为基准。复跑命令见 [examples/cp](../../../../../../examples/cp/README.md)，CPU FP64 参考与用例覆盖见 [ATK 测试说明](../../../../../../tests/atk/flash_kda_cp_fwd/README.md)。
 
-> **硬件排障与环境注解**：存在 NPU 0/1 Critical 硬件退化的单台集群节点（曾在历史 CP32 归档日志中诱发单次 `173.0 ms` 尾延迟异常，健康节点同构复测为 `5.09–5.16 ms`）已从所有性能与精度基线中剔除。多网卡 950DT 节点使用 `torchrun` 运行时需显式设置 `GLOO_SOCKET_IFNAME=data0.172`，确保 `sess.close()` 在 `~2 s` 内退出。
+> **硬件排障与环境注解**：存在 NPU 0/1 Critical 退化硬件的异常节点（曾在历史 CP32 归档日志中诱发单次 `173.0 ms` 尾延迟异常，健康节点同构复测为 `5.09–5.16 ms`）已从所有性能与精度基线中剔除。多网卡 950DT 节点使用 `torchrun` 运行时需显式设置 `GLOO_SOCKET_IFNAME=data0.172`，确保 `sess.close()` 在 `~2 s` 内退出。
 
 ## 1. 静态门禁、CPU 契约与二进制质量（Wave 73–76）
 
@@ -42,7 +42,7 @@
    - **Sil-3（CP2）**：同进程 `mte` 前向 PASS -> 切换 `mte-udma` 被 `kcp_host_create` 干净拦截并报 `CANN errcode:11003` -> 同进程重建 `mte` 前向 **PASS（`det = 0.0`）**，证明 ACL 上下文零污染。
    - **Sil-4（CP2 & CP4）**：`examples/cp/check_kcp_shmem_batches.py` 默认 `hierarchical_scan` 在 CP2（4 epochs）与 CP4（8 epochs）全部 PASS（`out_max_abs <= 0.000941`）；全部 15/15 变更路由用例（CP4 8/8 + CP2 7/7）对照 CPU FP64 精度 100% PASS（`out_max <= 0.000460`, `st_max <= 0.004925`, `h_max <= 0.006378`, `det = 0.0`）。
 
-### 2.4 Wave 75 设备内核优化与全门禁实硅验收（Ascend 950DT 单机 8/8 空卡对称 ABBA vs Wave 74 `2b5cad4`）
+### 2.4 Wave 75 设备内核优化与全门禁实硅验收（单机 8/8 空卡对称 ABBA vs Wave 74 `2b5cad4`）
 
 1. **`[A-5]` 根治 `state_v_first=True` `2.93×` 延迟悬崖与 `K18` L2 合并写（`vk_transpose.h`、`cached_forward.h`、`window_forward_vector.h`）**：
    - **实硅根因定位与修复**：旧实现 `TransposeHalfStateNdBf16` 使用 `64 × Gather(key << 7)` 在 UB 上触发 64-way Bank 冲突，阻塞 `PIPE_V` 并拖慢 Cube `kZReady` 流水（贡献几乎全部 `+20.35 ms` 悬崖）。Wave 75 改用纯向量寄存器 4 级 `Interleave`（`vintlv` B16）蝶形转置配合 `DATA_BLOCK_COPY stride=4` 直读 `kHPackUb`；实硅四变体对照同时证实 `svf1` 跨 lane 128B 交错写回保留 `CACHE_MODE_DISABLE` 可避免跨核 L2 伪共享（节省 `-404 us` on `K15`、`-1.68 ms / -11.4%` on `K18 svf1`），而 `K18 !state_v_first_` 单 lane `512 × 32B` 跨步写启用 `CACHE_MODE_NORMAL` 可触发 L2 合并写提速 **`1.28×–1.31×`**。
@@ -74,7 +74,7 @@
 
 ### 2.5 Wave 76 SHMEM 1.7.0 50 组握手拆解、主机超时加固与诊断验收（纯 Host 变更，4/4 Fatbin 字节零变更）
 
-1. **50 组 C 级 `LD_PRELOAD` + `SHMEM_LOG_LEVEL=DEBUG` 实硅握手拆解（2 节点，`P = 2/4/8/16`, `QP = 1/2/4`, `H = 16/64/128`）**：
+1. **50 组 C 级 `LD_PRELOAD` + `SHMEM_LOG_LEVEL=DEBUG` 实硅握手拆解（双节点 Ascend 950DT，`P = 2/4/8/16`, `QP = 1/2/4`, `H = 16/64/128`）**：
    - **`MTE` / `SDMA` 零 UDMA 建链税**：完全绕过 `WaitHcommChannelReady`，在 `P = 2..16` 维持 **`33–130 ms` Cold / `27–55 ms` Warm**；对称堆大小控制实验（`H = 16/64/128`，`9 -> 72 MiB`，`8×`）曲线完全平坦（`aclshmem_malloc` `0.2–0.3 ms`）。
    - **稳态线性扩展律（`WaitHcommChannelReady`）**：全连接 `UDMA` / `MTE-UDMA` 中 `aclshmemx_init_attr` 占 `open_total` 的 `95.8%–99.8%`，稳态严格服从 `T_warm = 337.8 + 88.62 * C ms`（`C = (P - 1) * QP`，`R^2 = 0.9955`，`RMSE = 56.2 ms`；锚定归档 `CP32` 的 `QP = 1` 拟合为 `276.8 + 100.19 * (P - 1) ms`，`R^2 = 0.99982`，`RMSE = 14.6 ms`），干净 `CP64 QP=1`（`4,032 QPs`）基线为 `5.92–6.59 s` Warm / `8.66–9.19 s` Cold。
    - **冷启动 `HcommEndpointCreate` 与缺失 `/etc/hccl_rootinfo.json` DCMI 回退根因**：进程首次 `HcommEndpointCreate` 固定消耗 **`+1.31–1.35 s`**（`P = 16` 8 进程竞争尾延最高 `5.53 s`），暖态骤降 `~240×` 至 **`5.5 ms`**；缺失 `/etc/hccl_rootinfo.json` 触发 `topo_reader.cpp:199`（`topo_addr_info_get`）DCMI ioctl 回退，在多机并发启动时造成 **`+11.6–11.9 s`** 卡顿，叠加 `O(P^2)` 竞争引发 `24–38+ s` `CP64` 尖刺并击穿旧 `30 s` 超时。
@@ -94,7 +94,7 @@
    - **Sil-1c（`NTD H=16` `dimStride=2/3/5` 独立复跑确定性与跨策略/布局诊断）**：`RECOMPUTE (K13)` `det_out = 0.00000000`（原 `0.036621`）、`det_state = 0.00000000`、`fp64_out = 0.000767`、`fp64_state = 0.011858`（原 `0.690422`）；`TRAIN_SAVED (K15)` `det_out = 0.00000000`（原 `0.034668`）、`det_state = 0.00000000`、`fp64_out = 0.000839`、`fp64_state = 0.008248`（原 `0.689995`），双策略间 `out_max_abs = 0.000977`、`state_max_abs = 0.009719`。诊断对照 `NTD H=16` 与连续 `BNSD H=16` 综合 `max_abs = 0.012652`（差异全部来自 `RECOMPUTE (K13)` 在 `dimStride>1` 走 V1、连续布局走 V2：`small.out = 0.000977`、`small.final_state = 0.012652`；`TRAIN_SAVED (K15)` 双布局均走 V1 且 rank 0 零差）。另注：在 `--heads 16` 随机流下，`tests/atk/flash_kda_cp_fwd/reference.py` 的 `check_saved_w` `from_cache` 项在连续 `BNSD` 与非连续 `NTD` 均以同一单元素（`1 / 133,120`，`0.002590` vs 限值 `0.002286`，同时通过 FP64 `expected` 校验）复现预存阈值边界，默认 `--heads 17` 在双布局下全部通过。
 
 3. **Sil-2 至 Sil-4 多机专项与最终 wheel 回归（`engine="auto"`，Chassis 7 MTE，`GLOO_SOCKET_IFNAME=data0.172`）**：
-   - 表内为各 rank 对 CPU FP64 的最大相对 L2 误差（按列取最大值，未请求 `h` 记为 `—`，误差阈值 `0.015`）；全部 `27/27` 组复跑确定性 **`det = 0.0`**。单机 CP4/CP8（18 组）与 Bug 2 实卡 Trace 均已在最终 `be8d92d` wheel 上复验通过；多机 CP16（2 节点，6 组）与非 2 的幂 3 节点 CP24（3 节点，3 组）在同系列 `4fc3e36` wheel 上验证通过（与 `be8d92d` 的 160 个 V2 函数体 100% 字节一致）。单机用同一会话依次执行 `MR -> NONE -> Flat -> MR`，GVA 使用 `Hq=16 / Hv=64`、切点 `137 / 165`、全局与本地种子及掩码交叉组合（含前序延续且本地无起点 rank）。
+   - 表内为各 rank 对 CPU FP64 的最大相对 L2 误差（按列取最大值，未请求 `h` 记为 `—`，误差阈值 `0.015`）；全部 `27/27` 组复跑确定性 **`det = 0.0`**。单机 CP4/CP8（18 组）与 Bug 2 实卡 Trace 均已在最终 `be8d92d` wheel 上复验通过；多机 CP16（2 节点 × 8 卡，6 组）与非 2 的幂 3 节点 CP24（3 节点 × 8 卡，3 组）在同系列 `4fc3e36` wheel 上验证通过（与 `be8d92d` 的 160 个 V2 函数体 100% 字节一致）。单机用同一会话依次执行 `MR -> NONE -> Flat -> MR`，GVA 使用 `Hq=16 / Hv=64`、切点 `137 / 165`、全局与本地种子及掩码交叉组合（含前序延续且本地无起点 rank）。
 
 | 节点与场景 | 组数 | out_rel | st_rel | h_rel |
 | --- | ---: | ---: | ---: | ---: |
@@ -104,15 +104,44 @@
 | 单机 CP8 协议切换（`be8d92d`） | 4 | 0.005027 | 0.003836 | — |
 | CP8 K18（`be8d92d`） | 1 | 0.003932 | 0.003838 | 0.003844 |
 | CP8 GVA 非连续 BSND/NTD，`svf 0/1`（`be8d92d`） | 4 | 0.003964 | 0.003820 | 0.003575 |
-| 2 节点 CP16 K00 `svf0` | 1 | 0.004152 | 0.002962 | — |
+| 双机 CP16 K00 `svf0` | 1 | 0.004152 | 0.002962 | — |
 | CP16 K15 `svf0/1` | 2 | 0.003663 | 0.003042 | 0.003477 |
 | CP16 K12 `svf1` | 1 | 0.003663 | 0.003042 | 0.003477 |
 | CP16 K13 | 1 | 0.004152 | 0.002962 | — |
 | CP16 Packed 强制 MR，Stage B `span=1` | 1 | 0.005175 | 0.003764 | — |
-| 3 节点 CP24，`K=8`，MR K00 / Flat K16 | 2 | 0.004150 | 0.002982 | — |
+| 三机 CP24，`K=8`，MR K00 / Flat K16 | 2 | 0.004150 | 0.002982 | — |
 | CP24 Packed MR，Stage B `span=2` | 1 | 0.004920 | 0.003836 | — |
 
    - **训练 + 中间态 `2560 MiB` 自动预算实卡 Trace（`be8d92d`，单机 CP8，`H=128`, `T_local=32768`, `disable_recompute=False`, `return_intermediate_states=True`）**：**`8/8` rank** 全部命中 `KCP_KERNEL_ID=15 encoded=15 protocol=7 math=0 save=3 cache=32 workers=32`，返回有限 `h`（`[1024, 128, 128, 128]`）与 `aqk`。
+
+### 2.7 Wave 78 对外公开接口终态收口与实硅冒烟验收（纯 Python，4/4 Fatbin 字节零变更）
+
+1. **Gate G1 全通过（`6dd74b6`，Release `-j64`，CANN `9.3.0.P257`，SHMEM `1.7.0`）**：
+   - **公开契约收口**：`create_flash_kda_cp_session` 进一步收窄至 5 个生产参数（`cp_group, num_heads, control_group, max_cache_mb, strict_agree`），`engine` 与 9 项内部拓扑/调度旋钮（`_FlashKdaCpSessionConfig`）整体下沉至私有 `_create_flash_kda_cp_session` 且不再在 `fla_npu.cp` / `fla_npu.ops.ascendc` 公开导出 `FlashKdaCpSessionConfig`；`build_flash_kda_cp_context` 恢复 `partition_layout="contiguous"` 5 参兼容（传 `"zigzag"` 等非连续值抛 `NotImplementedError`）。
+   - **CPU & C++ 契约**：CPU `unittest` **`236/236 PASS`**（`test_kcp_w77_api_and_bugs` `8/8 PASS`）、`pytest` **`236 passed`**、C++ Host 测试 **`4/4 PASS`**。
+   - **Clean Wheel 与 4/4 Fatbin 逐字节等价**：完整重编 `.whl`（`flash_linear_attention_npu_a5-26.10.0+feat.w78.public.api.polish.dev6dd74b6-py3-none-manylinux_2_34_aarch64.whl`，`62,915,636 B`，SHA-256 `41f49bc1de17a28720b767be68e270ee0e182860945572a3e765086debfd472f`）内全部 **4/4 `FlashKdaCpFwd_*.o` Fatbin 与 Wave 77（`be8d92d`）100% SHA-256 逐字节一致**、`arch35_v2` `10/10` 完整入包、`72` 条本地 `#include` 零悬空；已安装 wheel 公开导出与 5 参签名检查全部通过。
+
+2. **实硅冒烟验收（健康 Ascend 950DT 空闲卡，Chassis 7 MTE，`GLOO_SOCKET_IFNAME=data0.172`）**：
+   - 采用已证 4/4 Fatbin 100% 逐字节一致的 Wave 77 基线 `.whl`（`2b8d7459...`）叠加 SHA-256 逐一核对一致的 `6dd74b6` 4 份纯 Python 源码（`cp/__init__.py`、`cp/session.py`、`cp/context.py`、`ops/ascendc/__init__.py`）在临时 `--rm` 容器内完成：
+     - **`sil_smoke_public_bsnd`（CP2 公开 5 参 `BSND H=5`）**：`8/8` 推理 rank-epoch 对 FP64 PASS（`out_max_abs <= 0.000774`, `state_max_abs <= 0.010385`）+ `6/6` 双训练缓存策略（`RECOMPUTE K19` + `TRAIN_SAVED K21` + `H0` + `w/akk/k_hat/gk/beta_eff` 对 FP64）PASS；
+     - **`sil_smoke_private_ntd`（CP2 私有 `_create_flash_kda_cp_session` + `_FlashKdaCpSessionConfig` 非连续 `NTD H=5`）**：`8/8` rank-epoch 对 FP64 PASS（`out_max_abs <= 0.000782`, `state_max_abs <= 0.010385`）；
+     - **`sil_smoke_contract`（CP2 公开 5 参 `with` 生命周期与 `partition_layout` 契约）**：双 rank 均验证公开 `create_flash_kda_cp_session` 拒绝 `engine=`/`config=`（`TypeError`）、`with` 退出自动关闭会话、`partition_layout="contiguous"`（Dense `tokens_per_rank=64` 与 Packed `[0, 64, 128]`）真实前向通过 FP64（`out_max_abs <= 0.000722`, `state_max_abs <= 0.010129`）、`partition_layout="zigzag"` 抛 `NotImplementedError`。
+
+### 2.8 Wave 79 V1 `WindowForward` FP32 递推状态保真、ATK 仓内合入与实硅回归验收
+
+1. **根因与最小外科修复（`988caab` / `58146c6` / `b9bbe0b`）**：
+   - 在万级商用 L1 实硅双标杆评估中定位并根治 V1 `WindowForward`（`op_kernel/arch35/window_forward.h`、`window_forward_vector.h`、`window_sync.h`、`gather_forward.h`）跨 chunk 递推状态仅以 BF16 `s_ub` 驻留导致的每 32-token 量化截断缺陷（与 Clean-Sheet V2.2 及 `KcpCachedForward` 已具备的 FP32 主状态存在跨路由精度偏差）。
+   - 修复直接复用各 worker 既有 256 KiB L2 驻留暂存区 `WorkerScratchAddr(p, workspace, worker)` 存放 `[8, 64, 16]` FP32 NZ 主状态 `s_fp32_gm_`（每 lane 32 KiB、每 worker 64 KiB，**零额外 HBM workspace、零新增 UB 占用、零 Cube 与 `arch35_v2/` 改动**），在 `InitState` / `LoadInitState` / `vec_iter_half`（借用既有 1 KiB `state_export_ub_` 以独立事件槽 7 + 入口 `V_MTE2/MTE3_MTE2` 栅栏流式读写，并将 VEC 侧 `SyncCV::Init/Finalize` 的 `V_MTE2` 预置范围收窄至实际使用的 `0..3` 槽以保证 `V_MTE2(7)` 严格零初始化成对同步）与 `StoreFinalState` 保持全程 FP32 递推并同步刷新 BF16 `s_ub` 供 Cube 与 `h` 缓存使用。
+   - 同步完成 Wave 77 R3 P2-1 死分支清理（删除 `gather_forward.h` 不可达 `#else`）、将 PR #7 全部 15 个 ATK 验证交付物适配 Wave 78 公开/私有接口并合入 `tests/atk/flash_kda_cp_fwd/`、清理文档中遗留的内网短名与 IPv4 痕迹并收紧 `tests/test_kcp_w74_hardening.py` 正则断言，以及将 KCP 作用域 52 个历史 CRLF/混行文件统一归一化为 LF 并在 `.gitattributes` 锁定。
+
+2. **Gate G1 全通过（`b9bbe0b`，Ascend 950DT，Release `-j64`，CANN `9.3.0.P257`，SHMEM `1.7.0`）**：
+   - **CPU & C++ 契约**：CPU `unittest` **`238/238 PASS`**、`pytest` **`238 passed`**（含新增 `tests/test_kcp_w79_window_fp32_state.py` 2 项源码与事件槽不变量测试）、C++ Host **`4/4 PASS`**。
+   - **4/4 Release Fatbin & 公开 API 门禁**：新编 `.whl`（`flash_linear_attention_npu_a5-26.10.0+w79.fp32.unify.devb9bbe0b-py3-none-manylinux_2_34_aarch64.whl`，SHA-256 `d5a3d7db028ead0daa25aa9b963e2a806933e06131a60713f568e3a4fb6e983f`）全部 4/4 Fatbin 逐份通过 **`0-Spill`**（`SP_5151_5951 = 0/0`, `SP_ST/LD = 0/0`, `V2_HOT_CALL = 0`, `vec_x30 = 0/0`）、**`MIX ELF = 0`**、`UNDEF = 0`、`AIC_AIV = 0`、`V2_PREP_AIV = 70`、`SYNC_MTE3_V = 0`、`WHOLE_OBJ_VLOOP = 0`、`WARNINGS_IN_MODIFIED_FILES = 0`、`arch35_v2 10/10` 完整入包、`72` 条本地 `#include` 零悬空；4/4 Fatbin 中全部 `160` 个 Clean-Sheet V2.2 函数体积相对 Wave 78 为 **`0 B` 增量**（`max_v2_aic = 4137`, `max_v2_aiv = 11633` 完全不变，`.text = 36,648,096 B`、`+559,188 B`）；已安装 wheel 公开 5 参会话/批次签名与私有导出校验全部通过，`POST_BUILD_DIRTY = 0`。
+
+3. **实硅回归与仓内 ATK 交付物验收（Ascend 950DT 空闲卡，MTE）**：
+   - **FP32 状态精度根治取证（CP2，`58146c6` 全量复测 + `b9bbe0b` 重编包复验逐位一致）**：`K18 INFER_H` 典型退化样本 `POS_L1_01019` rank1 `final_state` `rel_l2` 由 `0.005788`（`RMSE_r = 37.769`）骤降至 **`0.000195`（`RMSE_r = 1.289`，误差缩减 29.7×）**，`POS_L1_05894` 降至 **`RMSE_r = 0.886 / 0.908`**（优于 CPU 标杆），Packed `normal_std025` `POS_L1_03990` `H0` 由 `RMSE_r = 1.68` 降至 **`1.272` PASS**；全量复测原 970 条 L1 单种子失败用例直接转绿 **`+354` 条**（CP2 `347/946` + CP4 `7/24`，其中 CP4 `INFER_H` `6/6` 100% 转绿、CP2 `INFER` 失败由 `159 -> 16`、CP2 `out` 失败仅余 `2` 条），叠加 73 条小尺寸随机分布用例 §5.5 32 种子 Bootstrap 复检再转绿 `+10` 条（累计 **`+364` 条**）。
+   - **仓内 ATK 套件实卡验证（CP4，适配 Wave 78/79 接口）**：`verify_negative_rejection.py` **`23/23 PASS`**（零会话污染，`post_diff = 0.0, post_det = 0.0`）；`run_atk_kcp.sh --scope mss --trace-key 1` **`26/26 PASS`**（`worst max_re = 2.018, avg_re = 1.162, rms = 1.147, det = 0.0`），`FLA_NPU_KCP_TRACE_KEY=1` 实证 **`23/23` TilingKey `[0..22]` 全命中且 `KEY >= 23` 为 `0`**。
+   - **训练缓存、非连续视图与性能确定性回归（CP2，`H=17`，`b9bbe0b` 终版包同步复验通过）**：`examples/cp/check_kcp_shmem_batches.py` 双模式（`hierarchical_scan` / `ptp_scan_em`）× 双布局（连续 `BNSD` / 非连续末维 `NTD`）开启 `--state-v-first --return-intermediate-states` 全部 **`32/32` rank-epoch PASS**（`out_max_abs <= 0.000756, state_max_abs <= 0.008511, h_max_abs <= 0.008869` 且 `BNSD/NTD` 逐位一致）；Packed `[0, 19, 97, 194]` 双策略（`RECOMPUTE` vs `TRAIN_SAVED`）在 `BNSD/NTD × svf 0/1` 上 `out/final_state/H0` 差异均为 `0.000000` 且 `det = 0.0`；`T=2048, H=16` 性能抽测 `V2_INFER (K00) = 0.323 ms/call`、`V1_WindowFwd_INFER_H (K18) = 0.923 ms/call`（`b9bbe0b` 复测 `det = 0.0`）。
 
 ## 3. 已知边界与外部依赖跟踪
 

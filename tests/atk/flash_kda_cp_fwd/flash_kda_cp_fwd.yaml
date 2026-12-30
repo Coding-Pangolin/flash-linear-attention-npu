@@ -1,0 +1,62 @@
+api: pytorch
+api_type: executor_flash_kda_cp_fwd
+version: v2.1
+name: flash_kda_cp_fwd
+aclnn_name: FlashKdaCpFwd
+generate: generator_flash_kda_cp_fwd
+dtype_numbers: 32
+extra_numbers: 0
+standard:
+  # CPU dual-benchmark (ATK native cv_fused_double_benchmark):
+  # NPU DUT + Calibrated CPU same-precision contract benchmark (aligned with Colab L4 fla-org@4c36185f)
+  # vs Exact CPU FP64 golden. Thresholds 5 / 1.5 / 1.5 match FLA_ATK PR #29.
+  acc:
+    cv_fused_double_benchmark:
+      max_re_ratio: 5
+      avg_re_ratio: 1.5
+      root_mean_squared_ratio: 1.5
+  perf: not_key
+inputs:
+  - name: low_precision_marker
+    type: tensor
+    required: true
+    dtypes:
+      values: [bf16]
+    ranges:
+      valid:
+        values: [[0, 0]]
+      invalid:
+        values: []
+    shapes:
+      dim_numbers:
+        values: [1]
+      dim_values:
+        - values: [1]
+  - name: fp32_marker
+    type: tensor
+    required: true
+    dtypes:
+      values: [fp32]
+    ranges:
+      valid:
+        values: [[0, 0]]
+      invalid:
+        values: []
+    shapes:
+      dim_numbers:
+        values: [1]
+      dim_values:
+        - values: [1]
+  - name: case_spec
+    type: attr
+    required: true
+    dtypes:
+      values: [string]
+  - name: soc
+    type: attr
+    required: true
+    dtypes:
+      values: [string]
+    ranges:
+      valid:
+        values: ["ascend950"]

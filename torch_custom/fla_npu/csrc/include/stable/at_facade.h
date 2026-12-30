@@ -55,7 +55,10 @@ class Tensor {
 
   bool defined() const { return holder_ && holder_->get() != nullptr; }
   int64_t size(int64_t dim) const { return meta().sizes[dim]; }
-  std::vector<int64_t> sizes() const { return meta().sizes; }
+  std::vector<int64_t> sizes() const {
+    const auto m = meta();
+    return {m.sizes.data(), m.sizes.data() + m.sizes.size()};
+  }
   int64_t dim() const { return meta().ndim; }
   int32_t scalar_type() const { return meta().scalar_type; }
 

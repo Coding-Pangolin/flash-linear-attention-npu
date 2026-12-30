@@ -584,6 +584,11 @@ if (BUILD_OPS_RTY_KERNEL)
                 OPTIONAL
         )
 
+        install(DIRECTORY ${op_dir}/arch35_v2
+                DESTINATION ${IMPL_INSTALL_DIR}/ascendc/${_op_name}
+                OPTIONAL
+        )
+
         install(DIRECTORY ${op_dir}/arch92
                 DESTINATION ${IMPL_INSTALL_DIR}/ascendc/${_op_name}
                 OPTIONAL

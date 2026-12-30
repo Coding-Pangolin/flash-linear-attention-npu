@@ -7,6 +7,16 @@ ci/Dockerfile text eol=lf
 .gitattributes text eol=lf
 .github/CODEOWNERS text eol=lf
 
+# Enforce LF on all KCP operator, runtime, example, and ATK paths (prevents Windows CRLF drift).
+fla/ops/ascendc/cp/flash_kda_cp_fwd/** text eol=lf
+fla/ops/ascendc/common/kcp_shmem/** text eol=lf
+torch_custom/fla_npu/csrc/kcp_shmem/** text eol=lf
+torch_custom/fla_npu/csrc/include/kcp_shmem/** text eol=lf
+torch_custom/fla_npu/fla_npu/cp/** text eol=lf
+examples/cp/** text eol=lf
+tests/atk/flash_kda_cp_fwd/** text eol=lf
+cmake/kcp_shmem.cmake text eol=lf
+
 # The vendored torch headers have to stay byte-identical to upstream so
 # MANIFEST.sha256 keeps meaning something, and a Windows checkout with
 # core.autocrlf=true would otherwise rewrite their line endings.

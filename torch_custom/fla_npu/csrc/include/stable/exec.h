@@ -20,10 +20,12 @@
 // against both the schema and the ctypes reference.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -36,9 +38,20 @@
 #include <vector>
 
 #include "stable/acl_meta.h"
+#include "stable/workspace.h"
 
 namespace fla_npu_stable {
 namespace stable {
+
+// Registered once at KCP preflight. The Python accessor drains torch_npu's
+// queue without exposing c10_npu::NPUStream's C++ layout to Stable.
+using KcpBarrierStream = int64_t (*)(int32_t);
+inline std::atomic<KcpBarrierStream> kcp_barrier_stream{nullptr};
+
+extern "C" __attribute__((visibility("default"), used))
+inline void fla_npu_stable_set_kcp_barrier_stream(KcpBarrierStream accessor) {
+  kcp_barrier_stream.store(accessor);
+}
 
 // --- argument holders -------------------------------------------------------
 
@@ -50,6 +63,13 @@ class TensorArg {
                      int32_t format = kAclFormatAuto,
                      bool logical_storage = false)
       : view_(meta, format, logical_storage) {}
+  explicit TensorArg(AtenTensorHandle handle,
+                     int32_t format = kAclFormatAuto,
+                     bool logical_storage = false)
+      : view_(handle, format, logical_storage) {}
+  explicit TensorArg(void* data, int64_t len_1d, int32_t scalar_type,
+                     int32_t format)
+      : view_(data, len_1d, scalar_type, format) {}
   aclTensor* get() const { return view_.get(); }
 
  private:
@@ -64,6 +84,7 @@ using OutTensorArg = TensorArg;
 class IntArrayArg {
  public:
   explicit IntArrayArg(std::vector<int64_t> values) : view_(values) {}
+  explicit IntArrayArg(int64_t single_value) : view_(single_value) {}
   aclIntArray* get() const { return view_.get(); }
 
  private:
@@ -77,6 +98,15 @@ class CStrArg {
 
  private:
   std::string name_;
+};
+
+class CStrViewArg {
+ public:
+  explicit CStrViewArg(const char* name) : name_(name) {}
+  const char* get() const { return name_; }
+
+ private:
+  const char* name_;
 };
 
 template <class T>
@@ -106,7 +136,7 @@ inline TensorArg nd_tensor(const TensorMeta& meta) {
   return TensorArg(meta, kAclFormatNd, /*logical_storage=*/true);
 }
 inline TensorArg nd_tensor(const torch::stable::Tensor& value) {
-  return TensorArg(meta_of(value), kAclFormatNd, /*logical_storage=*/true);
+  return TensorArg(value.get(), kAclFormatNd, /*logical_storage=*/true);
 }
 inline TensorArg nd_optional_tensor(const std::optional<TensorMeta>& meta) {
   return TensorArg(meta.value_or(TensorMeta()), kAclFormatNd,
@@ -117,11 +147,7 @@ inline TensorArg nd_optional_tensor(std::nullopt_t) {
 }
 inline TensorArg nd_optional_tensor(
     const std::optional<torch::stable::Tensor>& value) {
-  if (!value.has_value()) {
-    return TensorArg(TensorMeta(), kAclFormatNd, /*logical_storage=*/true);
-  }
-  const TensorMeta meta = meta_of(*value);
-  return TensorArg(meta.defined ? meta : TensorMeta(), kAclFormatNd,
+  return TensorArg(value.has_value() ? value->get() : nullptr, kAclFormatNd,
                    /*logical_storage=*/true);
 }
 
@@ -233,6 +259,12 @@ inline IntArrayArg int_array(const std::optional<torch::stable::Tensor>& value) 
 }
 inline IntArrayArg int_array(std::vector<int64_t> values) {
   return IntArrayArg(std::move(values));
+}
+inline IntArrayArg int_array_1(int64_t value) {
+  return IntArrayArg(value);
+}
+inline CStrViewArg cstr_view(const char* value) {
+  return CStrViewArg(value);
 }
 
 // Enum-coded `char*` argument: the name table is the single source of the legal
@@ -352,6 +384,18 @@ struct QueuedLaunch {
   void release() { held.reset(); }
 };
 
+struct ReportFailure {
+  void operator()(const char* api, int code) const { report_async_failure(api, code); }
+};
+
+// Session failures must not be consumed by an unrelated operator. Capture
+// only the immutable handle and the process-lifetime host library function.
+struct PoisonSession {
+  int64_t id;
+  void (*poison)(int64_t);
+  void operator()(const char*, int) const { poison(id); }
+};
+
 // Hand one launch to torch_npu's task queue, and say whether it went there.
 //
 // Both the macro and the two hand-written recurrent adapters submit through
@@ -371,14 +415,13 @@ struct QueuedLaunch {
 // entry point, or torch_npu refused the enqueue for this stream.  An inline
 // submission needs a stream read that first drains the queue -- the
 // barrier-taking accessor -- because it would otherwise overtake whatever the
-// host enqueued before it.  The Python glue picks the non-flushing accessor
-// exactly when this function reports that it did queue (see
-// _stable._current_stream_ptr), so the two decisions cannot disagree.
-template <class Held>
+// host enqueued before it. Python can predict a disabled queue, but a
+// stream-specific refusal is only known here.
+template <class Held, class Failure = ReportFailure>
 inline bool enqueue_launch(Runtime& runtime, const char* api, LaunchFn launch,
                            int64_t stream, void* workspace_ptr,
                            uint64_t workspace_size, aclOpExecutor* executor,
-                           Held& held) {
+                           Held& held, Failure on_failure = {}) {
   if (!runtime.enqueue_enabled()) {
     return false;
   }
@@ -387,11 +430,11 @@ inline bool enqueue_launch(Runtime& runtime, const char* api, LaunchFn launch,
   // `api` is a literal in every caller, so the pointer is enough to capture and
   // costs nothing per call.
   auto call = [state, launch, workspace_ptr, workspace_size, executor, api,
-               stream]() -> int {
+               stream, on_failure]() -> int {
     const int ret = launch(workspace_ptr, workspace_size, executor,
                            reinterpret_cast<void*>(stream));
     if (ret != 0) {
-      report_async_failure(api, ret);
+      on_failure(api, ret);
     }
     // The descriptors have done their job once the launch has been submitted.
     state->release();
@@ -456,14 +499,18 @@ inline void note_launch_stream(int64_t stream) {
   t_last_launch_stream = stream;
 }
 
-template <class Tuple>
-inline void exec(const char* api, const TensorMeta& workspace_meta,
-                 int64_t stream, Tuple&& args) {
+struct SessionWorkspace {
+  const TensorMeta& meta;
+  FlaWorkspace& slot;
+  detail::PoisonSession on_failure;
+};
+
+template <class Tuple, class Failure = detail::ReportFailure>
+inline void exec_resolved(const char* api, void* get_workspace, LaunchFn launch,
+                          const TensorMeta& workspace_meta, int64_t stream,
+                          Tuple&& args, FlaWorkspace* slot = nullptr, Failure on_failure = {}) {
   using Elements = std::remove_reference_t<Tuple>;
-  const std::string base(api);
   auto& runtime = Runtime::instance();
-  void* get_workspace = runtime.symbol(base + "GetWorkspaceSize");
-  auto launch = reinterpret_cast<LaunchFn>(runtime.symbol(base));
 
   note_launch_stream(stream);
   detail::check_async_failure();
@@ -477,7 +524,7 @@ inline void exec(const char* api, const TensorMeta& workspace_meta,
                                  &workspace_size, &executor);
   if (get_ret != 0) {
     const auto details = runtime.recent_error_message();
-    throw std::runtime_error("fla_npu(stable): " + base +
+    throw std::runtime_error("fla_npu(stable): " + std::string(api) +
                              "GetWorkspaceSize failed: " +
                              std::to_string(get_ret) +
                              (details.empty() ? "" : ". Error message: " + details));
@@ -486,18 +533,25 @@ inline void exec(const char* api, const TensorMeta& workspace_meta,
     trace_once(api, workspace_size, stream);
   }
 
-  torch::stable::Tensor workspace;
+  std::optional<torch::stable::Tensor> workspace;
   void* workspace_ptr = nullptr;
   if (workspace_size != 0) {
-    // The workspace must be allocated on the operator's device, which is why
-    // the caller passes a meta rather than letting this guess.
-    // It is also this frame's, i.e. the calling thread's, exactly like the
-    // local `at::Tensor` in vLLM's EXEC_NPU_CMD: see QueuedLaunch for why it
-    // must not outlive the enqueue.
-    workspace = allocate_bytes(static_cast<int64_t>(workspace_size),
-                               workspace_meta);
-    TORCH_ERROR_CODE_CHECK(
-        aoti_torch_get_data_ptr(workspace.get(), &workspace_ptr));
+    auto allocate = [&](uint64_t n) {
+      return allocate_bytes(static_cast<int64_t>(n), workspace_meta);
+    };
+    auto pointer = [](const torch::stable::Tensor& tensor) {
+      void* data = nullptr;
+      TORCH_ERROR_CODE_CHECK(aoti_torch_get_data_ptr(tensor.get(), &data));
+      return data;
+    };
+    if (slot) {
+      // Same device and creation stream, serialized by the session. Growth
+      // releases old storage on the submitting thread, as for local scratch.
+      workspace_ptr = acquire_workspace(*slot, workspace_size, allocate, pointer);
+    } else {
+      workspace.emplace(allocate(workspace_size));
+      workspace_ptr = pointer(*workspace);
+    }
   }
 
   // Two ways to submit, picked by what the host's torch_npu offers.
@@ -517,18 +571,44 @@ inline void exec(const char* api, const TensorMeta& workspace_meta,
   auto held = detail::hold_args<Held>(
       args, std::make_index_sequence<std::tuple_size<Held>::value>{});
   if (detail::enqueue_launch(runtime, api, launch, stream, workspace_ptr,
-                             workspace_size, executor, held)) {
+                             workspace_size, executor, held, on_failure)) {
     return;
   }
 
+  // Disabled, unavailable and refused enqueues all need the same queue drain.
+  if (std::strcmp(api, "aclnnFlashKdaCpFwd") == 0) {
+    const auto barrier_stream = kcp_barrier_stream.load();
+    if (!barrier_stream || barrier_stream(workspace_meta.device_index) != stream) {
+      throw std::runtime_error("KCP inline launch requires its drained creation stream");
+    }
+    detail::check_async_failure();
+  }
   const int launch_ret = launch(workspace_ptr, workspace_size, executor,
                                 reinterpret_cast<void*>(stream));
   if (launch_ret != 0) {
     const auto details = runtime.recent_error_message();
-    throw std::runtime_error("fla_npu(stable): " + base + " failed: " +
+    throw std::runtime_error("fla_npu(stable): " + std::string(api) + " failed: " +
                              std::to_string(launch_ret) +
                              (details.empty() ? "" : ". Error message: " + details));
   }
+}
+
+template <class Tuple>
+inline void exec_resolved(const char* api, void* query, LaunchFn launch,
+                          SessionWorkspace workspace, int64_t stream, Tuple&& args) {
+  exec_resolved(api, query, launch, workspace.meta, stream, std::forward<Tuple>(args),
+                &workspace.slot, workspace.on_failure);
+}
+
+template <class Tuple>
+inline void exec(const char* api, const TensorMeta& workspace_meta,
+                 int64_t stream, Tuple&& args) {
+  const std::string base(api);
+  auto& runtime = Runtime::instance();
+  void* get_workspace = runtime.symbol(base + "GetWorkspaceSize");
+  auto launch = reinterpret_cast<LaunchFn>(runtime.symbol(base));
+  exec_resolved(api, get_workspace, launch, workspace_meta, stream,
+                std::forward<Tuple>(args));
 }
 
 }  // namespace stable
@@ -536,7 +616,15 @@ inline void exec(const char* api, const TensorMeta& workspace_meta,
 
 // Arguments go in aclnn order; see the header comment for why that is checked
 // offline rather than at run time.
-#define FLA_STABLE_EXEC(api, workspace_meta, stream, ...)         \
-  ::fla_npu_stable::stable::exec(                                   \
-      (api), (workspace_meta), (stream),                          \
-      std::forward_as_tuple(__VA_ARGS__))
+#define FLA_STABLE_EXEC(api, workspace_meta, stream, ...)                         \
+  do {                                                                            \
+    static void* const _fla_ws_fn =                                               \
+        ::fla_npu_stable::Runtime::instance().symbol(                             \
+            std::string(api) + "GetWorkspaceSize");                               \
+    static ::fla_npu_stable::stable::LaunchFn const _fla_launch_fn =              \
+        reinterpret_cast<::fla_npu_stable::stable::LaunchFn>(                     \
+            ::fla_npu_stable::Runtime::instance().symbol(api));                   \
+    ::fla_npu_stable::stable::exec_resolved(                                      \
+        (api), _fla_ws_fn, _fla_launch_fn, (workspace_meta), (stream),            \
+        std::forward_as_tuple(__VA_ARGS__));                                      \
+  } while (false)

@@ -157,6 +157,19 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 				DataCopy((__ubuf__ uint16_t *)s_ub + (i + 3)*value_dim, vreg, preg_all);
 			}
 		}
+		if (has_fp32_state_) {
+			AscendC::LocalTensor<float> zero1k(AscendC::TPosition::VECCALC, state_export_ub_, fractal_elems);
+			AscendC::Duplicate(zero1k, 0.0f, fractal_elems);
+			AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(7);
+			for (uint32_t blk = 0U; blk < state_half_elems; blk += fractal_elems) {
+				AscendC::DataCopy(s_fp32_gm_[blk], zero1k, fractal_elems);
+			}
+			AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+			AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(7);
+		}
 	}
 
 template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename Policy>
@@ -319,6 +332,21 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 			AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(6);
 		}
 		LoadStateNdScatter(s_ub, (__ubuf__ void *)stage.GetPhyAddr());
+		if (has_fp32_state_) {
+			// Preserve full FP32 initial state in [8, 64, 16] NZ L2 scratch (0 extra UB).
+			constexpr uint16_t kNzBlocks = static_cast<uint16_t>(fractal_len * sizeof(float) / block_bytes);
+			constexpr uint16_t kNdGap = static_cast<uint16_t>((value_dim - fractal_len) * sizeof(float) / block_bytes);
+			const AscendC::DataCopyParams ndToNz{static_cast<uint16_t>(state_k_half), kNzBlocks, kNdGap, 0U};
+			AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(7);
+			for (uint32_t st = 0U; st < value_dim / fractal_len; ++st) {
+				AscendC::DataCopy(s_fp32_gm_[st * state_k_half * fractal_len], stage[st * fractal_len], ndToNz);
+			}
+			AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+			AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(7);
+		}
 		if (savedH0 != nullptr) {
 			StoreInitState(stage, savedH0, useFullScratch);
 		}
@@ -347,9 +375,20 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 	__aicore__ inline void WindowForward<T, IsVarlen, HasTail, FoldQueryScale, Policy>::StoreFinalState(__ubuf__ void *s_ub, GM_ADDR outgoing, bool compactOutgoing)
 	{
 		AscendC::LocalTensor<float> stage(AscendC::TPosition::VECCALC, KdaAddrV(g_ub[0]), state_half_elems);
-		StoreStateGatherCast((__ubuf__ void *)stage.GetPhyAddr(), s_ub);
-		AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
-		AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
+		if (has_fp32_state_) {
+			constexpr uint16_t kNzBlocks = static_cast<uint16_t>(fractal_len * sizeof(float) / block_bytes);
+			constexpr uint16_t kNdGap = static_cast<uint16_t>((value_dim - fractal_len) * sizeof(float) / block_bytes);
+			const AscendC::DataCopyParams nzToNd{static_cast<uint16_t>(state_k_half), kNzBlocks, 0U, kNdGap};
+			AscendC::PipeBarrier<PIPE_ALL>();
+			for (uint32_t st = 0U; st < value_dim / fractal_len; ++st) {
+				AscendC::DataCopy(stage[st * fractal_len], s_fp32_gm_[st * state_k_half * fractal_len], nzToNd);
+			}
+			AscendC::PipeBarrier<PIPE_ALL>();
+		} else {
+			StoreStateGatherCast((__ubuf__ void *)stage.GetPhyAddr(), s_ub);
+			AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
+			AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
+		}
 		if (out_fstate) {
 			if (state_v_first_) {
 				StoreVFirstHalf(fstate_gm, stage, true);
@@ -3966,6 +4005,65 @@ template <typename T, bool IsVarlen, bool HasTail, bool FoldQueryScale, typename
 template<uint16_t part_id, uint64_t iter_id>
 	__aicore__ inline void WindowForward<T, IsVarlen, HasTail, FoldQueryScale, Policy>::vec_iter_half(__ubuf__ void *s_ub, __ubuf__ void *score_delta_a_ub, __ubuf__ void *score_delta_b_ub, __ubuf__ void *gamma_ub)
 	{
+		if (has_fp32_state_) {
+			AscendC::LocalTensor<float> stage1k(AscendC::TPosition::VECCALC, state_export_ub_, fractal_elems);
+			auto *stagePtr = reinterpret_cast<__ubuf__ float *>(stage1k.GetPhyAddr());
+			// Drain any prior PIPE_V / PIPE_MTE3 reuse of state_export_ub_ (e.g. StoreVFirstHalf) before MTE2 load.
+			AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(7);
+			AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+			for (uint16_t j = 0; j < (uint16_t)((value_dim/2) / fractal_len); j ++) {
+				for (uint16_t i = 0; i < (uint16_t)((value_dim/2) / value_tile); i ++) {
+					const uint32_t s_off_a = part_id*(state_k_half*(value_dim/2)) + i*(state_k_half*fractal_len) + j*fractal_elems;
+					const uint32_t d_off = i*(state_k_half*fractal_len) + j*fractal_elems;
+					for (uint32_t half = 0U; half < 2U; ++half) {
+						const uint32_t s_off = s_off_a + half * (state_k_half * value_tile);
+						__ubuf__ float *delta_ptr = (__ubuf__ float *)(half == 0U ? score_delta_a_ub : score_delta_b_ub) + d_off;
+						AscendC::DataCopy(stage1k, s_fp32_gm_[s_off], fractal_elems);
+						AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(7);
+						AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(7);
+						__VEC_SCOPE__ {
+							MaskReg preg_all = CreateMask<uint16_t, MaskPattern::ALL>();
+							RegTensor<float> vreg_g1, vreg_g2;
+							RegTensor<float> vreg_s11, vreg_s12, vreg_s21, vreg_s22;
+							RegTensor<float> vreg_s_delta11, vreg_s_delta12, vreg_s_delta21, vreg_s_delta22;
+							RegTensor<T> vreg_s1, vreg_s2;
+
+							DataCopy<float, LoadDist::DIST_E2B_B32>(vreg_g1, (__ubuf__ float *)gamma_ub + j*fractal_len + subid*half_channels + iter_id*key_dim);
+							DataCopy<float, LoadDist::DIST_E2B_B32>(vreg_g2, (__ubuf__ float *)gamma_ub + j*fractal_len + fractal_len/2 + subid*half_channels + iter_id*key_dim);
+							DataCopy<float, LoadDist::DIST_DINTLV_B32>(vreg_s11, vreg_s12, stagePtr);
+							DataCopy<float, LoadDist::DIST_DINTLV_B32>(vreg_s21, vreg_s22, stagePtr + 8*fractal_len);
+							DataCopy<float, LoadDist::DIST_DINTLV_B32>(vreg_s_delta11, vreg_s_delta12, delta_ptr);
+							DataCopy<float, LoadDist::DIST_DINTLV_B32>(vreg_s_delta21, vreg_s_delta22, delta_ptr + 8*fractal_len);
+							AscendC::Reg::MulAddDst(vreg_s_delta11, vreg_s11, vreg_g1, preg_all);
+							AscendC::Reg::MulAddDst(vreg_s_delta12, vreg_s12, vreg_g1, preg_all);
+							AscendC::Reg::MulAddDst(vreg_s_delta21, vreg_s21, vreg_g2, preg_all);
+							AscendC::Reg::MulAddDst(vreg_s_delta22, vreg_s22, vreg_g2, preg_all);
+							DataCopy<float, StoreDist::DIST_INTLV_B32>(stagePtr, vreg_s_delta11, vreg_s_delta12, preg_all);
+							DataCopy<float, StoreDist::DIST_INTLV_B32>(stagePtr + 8*fractal_len, vreg_s_delta21, vreg_s_delta22, preg_all);
+							Cast<T, float, f2bfZero>((RegTensor<T> &)vreg_s_delta11, vreg_s_delta11, preg_all);
+							Cast<T, float, f2bfOne >((RegTensor<T> &)vreg_s_delta12, vreg_s_delta12, preg_all);
+							Cast<T, float, f2bfZero>((RegTensor<T> &)vreg_s_delta21, vreg_s_delta21, preg_all);
+							Cast<T, float, f2bfOne >((RegTensor<T> &)vreg_s_delta22, vreg_s_delta22, preg_all);
+							Or((RegTensor<uint16_t> &)vreg_s1, (RegTensor<uint16_t> &)vreg_s_delta11, (RegTensor<uint16_t> &)vreg_s_delta12, preg_all);
+							Or((RegTensor<uint16_t> &)vreg_s2, (RegTensor<uint16_t> &)vreg_s_delta21, (RegTensor<uint16_t> &)vreg_s_delta22, preg_all);
+							DataCopy((__ubuf__ T *)s_ub + s_off, vreg_s1, preg_all);
+							DataCopy((__ubuf__ T *)s_ub + s_off + 8*fractal_len, vreg_s2, preg_all);
+						}
+						AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(7);
+						AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(7);
+						AscendC::DataCopy(s_fp32_gm_[s_off], stage1k, fractal_elems);
+						AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+						AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(7);
+					}
+				}
+			}
+			AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(7);
+			AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(7);
+			return;
+		}
+
 		// // debug
 		// pipe_barrier(PIPE_ALL);
 		// //for(volatile int i = 0; i < 1000*1000*100; i ++);

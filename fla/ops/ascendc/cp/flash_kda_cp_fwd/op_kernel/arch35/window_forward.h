@@ -593,8 +593,17 @@ public:
 	__aicore__ inline uint32_t KdaAddrV(U *p);
 
 	AscendC::GlobalTensor<float> a_gm;
-	AscendC::GlobalTensor<float> istate_gm, fstate_gm;  // state IO(fp32 [H,K,V],按头+半幅寻址)
+	AscendC::GlobalTensor<float> istate_gm, fstate_gm, s_fp32_gm_;  // state IO + L2-resident FP32 master state [8, 64, 16] NZ
+	bool has_fp32_state_ = false;
 	static constexpr uint32_t kInputVk = 2U; // 0 zero, 1 KV (including SHMEM), 2 caller VK
+	__aicore__ inline void BindFp32StateScratch(GM_ADDR workerScratch, uint32_t lane)
+	{
+		has_fp32_state_ = (workerScratch != nullptr);
+		if (has_fp32_state_) {
+			s_fp32_gm_.SetGlobalBuffer(
+				reinterpret_cast<__gm__ float*>(workerScratch) + lane * (state_k_half * value_dim));
+		}
+	}
 	uint32_t has_istate = 0, out_fstate = 0;
 	RuntimeMath math_;
 	__aicore__ inline GateKind Gate() const

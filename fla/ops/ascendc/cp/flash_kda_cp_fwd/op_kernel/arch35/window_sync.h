@@ -233,7 +233,9 @@ public:
         qMte1V.Reset();
         qFixMte3Ub.Reset();
         qFixL1.Reset();
-        for (int i = 0; i < 8; i++) {
+        // Pre-set only slots 0..3 used by GQK/Beta (0..1) and V (2..3) loads,
+        // keeping V_MTE2(7) zero-initialized for vec_iter_half FP32 state staging.
+        for (int i = 0; i < 4; i++) {
             AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(i);
         }
     }
@@ -315,7 +317,7 @@ public:
     }
 
     __aicore__ inline void Finalize() {
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 4; i++) {
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(i);
         }
     }

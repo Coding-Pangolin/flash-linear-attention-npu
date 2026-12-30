@@ -140,11 +140,15 @@ class SessionTests(unittest.TestCase):
                 patch.object(session, "_prepare_shmem", return_value=(None, None, None, NS(arch=3510, supports_training_caches=True))), \
                 patch.object(session, "open_shmem_session", return_value=self.state) as opener:
             self.opener = opener
-            fields = session.FlashKdaCpSessionConfig.__dataclass_fields__
-            config = session.FlashKdaCpSessionConfig(**{k: kwargs.pop(k) for k in fields if k in kwargs})
-            create = (session._create_flash_kda_cp_session if "_virtual_local_world_size" in kwargs
-                      else session.create_flash_kda_cp_session)
-            self.cp = create(cp_group=self.group, num_heads=48, config=config, **kwargs)
+            fields = session._FlashKdaCpSessionConfig.__dataclass_fields__
+            config_kwargs = {k: kwargs.pop(k) for k in fields if k in kwargs}
+            if config_kwargs or "engine" in kwargs or "_virtual_local_world_size" in kwargs:
+                self.cp = session._create_flash_kda_cp_session(
+                    cp_group=self.group, num_heads=48,
+                    config=session._FlashKdaCpSessionConfig(**config_kwargs), **kwargs,
+                )
+            else:
+                self.cp = session.create_flash_kda_cp_session(cp_group=self.group, num_heads=48, **kwargs)
         return self.cp
 
     def submit(self):

@@ -23,7 +23,7 @@ Upgraded ATK v2.1 test suite, CPU dual-benchmark verifier, GPU pack verifier, ne
 
 ### Architecture & Guarantees
 
-- **Minimal runtime env surface**: All schedule options pass explicitly via `create_flash_kda_cp_session(...)`; C++ host locks `QP=1`, `HOST_ABI=6`, `layout_version=3`, `window.latch=48 KiB`. `FLA_NPU_KCP_TRACE_KEY` is the sole KCP runtime env var.
+- **Minimal runtime env surface**: Public callers use the 5-arg `create_flash_kda_cp_session(...)`; internal ATK schedule overrides pass explicitly via private `_create_flash_kda_cp_session(..., config=_FlashKdaCpSessionConfig(...))`; C++ host locks `QP=1`, `HOST_ABI=6`, `layout_version=3`, `window.latch=48 KiB`. `FLA_NPU_KCP_TRACE_KEY` is the sole KCP runtime env var.
 - **Full 23/23 TilingKeys `[0..22]`** (`KEY>=23 == 0`):
   - `0..11`: MR Infer (`gate in {bounded, direct, softplus}` × `l2norm` × `beta_sig`)
   - `12`: MR Infer intermediate states `h` (`MR_INFER_H_FLEX`)

@@ -12,9 +12,9 @@ import torch
 import torch.distributed as dist
 import torch_npu  # noqa: F401
 
+from fla_npu.cp.session import _FlashKdaCpSessionConfig, _create_flash_kda_cp_session
 from fla_npu.ops.ascendc import (
     build_flash_kda_cp_context,
-    FlashKdaCpSessionConfig,
     create_flash_kda_cp_session,
     flash_kda_cp,
 )
@@ -202,9 +202,15 @@ def run(args):
     torch.npu.set_device(device)
     oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tests/atk/flash_kda_cp_fwd/reference.py"))
     reference = oracle["packed_shard_reference"]
-    context = create_flash_kda_cp_session(cp_group=dist.group.WORLD, num_heads=args.heads + 1,
-                                          engine=args.engine, strict_agree=True,
-                                          config=FlashKdaCpSessionConfig(exchange_mode=args.exchange_mode))
+    if args.engine == "auto" and args.exchange_mode == "hierarchical_scan":
+        context = create_flash_kda_cp_session(cp_group=dist.group.WORLD, num_heads=args.heads + 1,
+                                              strict_agree=True)
+    else:
+        context = _create_flash_kda_cp_session(
+            cp_group=dist.group.WORLD, num_heads=args.heads + 1,
+            engine=args.engine, strict_agree=True,
+            config=_FlashKdaCpSessionConfig(exchange_mode=args.exchange_mode),
+        )
     try:
         descriptor = context._shmem.host.read_context(context._shmem.handle, world)
         if (len(descriptor) != 5 + world or descriptor[0] != context._shmem.exchange_mode

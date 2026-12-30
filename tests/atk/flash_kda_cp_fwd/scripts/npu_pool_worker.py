@@ -2,7 +2,7 @@
 """Persistent multi-card Ascend 950DT SHMEM worker process for ATK executor (ABI v6).
 
 Zero deprecated environment variables: scheduling, multiroot, cache budget, and
-virtual local world parameters pass explicitly via FlashKdaCpSessionConfig / session API.
+virtual local world parameters pass explicitly via _FlashKdaCpSessionConfig / private session API.
 """
 
 from __future__ import annotations
@@ -308,7 +308,7 @@ def main() -> None:
                 cap, exchange_mode, multiroot, max_cache_mb,
                 mr_2wave, mr_force, force_fast_scan, strict_agree, virtual_k, engine,
             ) = skey
-            cfg = fla_cp.FlashKdaCpSessionConfig(
+            cfg = sess_mod._FlashKdaCpSessionConfig(
                 exchange_mode=exchange_mode,
                 multiroot=multiroot,
                 mr_2wave=mr_2wave,
@@ -328,7 +328,7 @@ def main() -> None:
                     **kwargs, _virtual_local_world_size=virtual_k
                 )
             else:
-                sessions[skey] = fla_cp.create_flash_kda_cp_session(**kwargs)
+                sessions[skey] = sess_mod._create_flash_kda_cp_session(**kwargs)
         return sessions[skey]
 
     srv = None

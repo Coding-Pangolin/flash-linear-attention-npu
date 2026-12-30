@@ -329,7 +329,8 @@ def _get_bounds_pool(session):
     return pool
 
 
-def _build_context(session, cu_seqlens, *, cu_seqlens_cpu=None, tokens_per_rank=None):
+def _build_context(session, cu_seqlens, partition_layout="contiguous", *,
+                   cu_seqlens_cpu=None, tokens_per_rank=None):
     """Bind this batch without rebuilding the communication window."""
     import torch
 
@@ -346,6 +347,8 @@ def _build_context(session, cu_seqlens, *, cu_seqlens_cpu=None, tokens_per_rank=
     local_is_new = False
     try:
         _require_eager(torch.npu)
+        if partition_layout != "contiguous":
+            raise NotImplementedError("KCP v1 only executes contiguous partitions")
         if cu_seqlens is None:
             length = tokens_per_rank
             if type(length) is not int or length <= 0 or cu_seqlens_cpu is not None:
@@ -357,6 +360,7 @@ def _build_context(session, cu_seqlens, *, cu_seqlens_cpu=None, tokens_per_rank=
             boundaries = _context_cpu_boundaries(cu_seqlens, cu_seqlens_cpu)
         metadata = build_contiguous_metadata(
             boundaries, rank=session.rank, world_size=session.world_size,
+            partition_layout=partition_layout,
         )
         if torch.npu.current_stream(state.device) != state.stream:
             raise ValueError("KCP batch metadata must be created on the context's stream")
@@ -387,6 +391,7 @@ def build_flash_kda_cp_context(
     cu_seqlens=None,
     *,
     session,
+    partition_layout: str = "contiguous",
     tokens_per_rank: int | None = None,
     cu_seqlens_cpu=None,
 ) -> FlashKdaCpContext:
@@ -398,5 +403,5 @@ def build_flash_kda_cp_context(
 
     if not isinstance(session, FlashKdaCpSession):
         raise TypeError("session must come from create_flash_kda_cp_session")
-    return _build_context(session, cu_seqlens, cu_seqlens_cpu=cu_seqlens_cpu,
-                          tokens_per_rank=tokens_per_rank)
+    return _build_context(session, cu_seqlens, partition_layout=partition_layout,
+                          cu_seqlens_cpu=cu_seqlens_cpu, tokens_per_rank=tokens_per_rank)

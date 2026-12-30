@@ -21,21 +21,22 @@ GLOO_SOCKET_IFNAME=data0.172 torchrun --standalone --nproc-per-node=2 \
 
 ### 会话与批次
 
-下例展示 7 个会话参数和 4 个批次参数。`with` 退出时自动关闭会话。
+下例展示 5 个公开会话参数和 5 个批次参数（`partition_layout="contiguous"` 保持向后兼容，内部传输/调度覆盖走私有 `_create_flash_kda_cp_session`）。`with` 退出时自动关闭会话。
 Dense 批次必须给出正整数长度，Packed 批次的 `cu_seqlens_cpu` 由调用方保证与设备边界一致。
 
 ```python
 from fla_npu.cp import (
-    FlashKdaCpSessionConfig, build_flash_kda_cp_context, create_flash_kda_cp_session,
+    build_flash_kda_cp_context, create_flash_kda_cp_session,
 )
 
-config = FlashKdaCpSessionConfig(exchange_mode="hierarchical_scan", mr_stageb_prune=True)
 with create_flash_kda_cp_session(
-    cp_group=group, num_heads=64, control_group=gloo_group, engine="auto",
-    max_cache_mb=None, strict_agree=False, config=config,
+    cp_group=group, num_heads=64, control_group=gloo_group,
+    max_cache_mb=None, strict_agree=False,
 ) as session:
     dense = build_flash_kda_cp_context(session=session, tokens_per_rank=T)
-    packed = build_flash_kda_cp_context(cu_seqlens, session=session, cu_seqlens_cpu=host_cuts)
+    packed = build_flash_kda_cp_context(
+        cu_seqlens, session=session, partition_layout="contiguous", cu_seqlens_cpu=host_cuts,
+    )
     # Submit forwards on the session stream before leaving this block.
 ```
 

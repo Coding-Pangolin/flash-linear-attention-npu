@@ -92,10 +92,10 @@ def main() -> int:
         dist.barrier(group=group)
         mem_pre_sess = _snap_mem(device)
 
-        sess = fla_cp.create_flash_kda_cp_session(
+        sess = sess_mod._create_flash_kda_cp_session(
             cp_group=group,
             num_heads=args.heads,
-            config=fla_cp.FlashKdaCpSessionConfig(
+            config=sess_mod._FlashKdaCpSessionConfig(
                 exchange_mode="hierarchical_scan",
                 multiroot=True,
             ),

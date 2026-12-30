@@ -9,33 +9,34 @@ and may use fewer heads than the session reserves. Read the ceiling from
 `session.capacity_heads`. An optional `control_group=` must be a CPU Gloo
 group with the same ranks in CP order. The caller retains ownership.
 
-All ranks must agree on the seven keyword arguments shown below. The frozen
-`FlashKdaCpSessionConfig` is exported by both `fla_npu.cp` and `fla_npu.ops.ascendc`.
-Omitting `config` selects its defaults. The context manager closes the session on exit.
+All ranks must agree on the five keyword arguments shown below. Internal
+transport/scheduling overrides (`engine`, `_FlashKdaCpSessionConfig`) live on
+private `_create_flash_kda_cp_session` for tests and benchmarks; public callers
+use automatic topology/transport selection (`mte` on confirmed single-chassis
+SuperPoD, otherwise `mte-udma`) and `hierarchical_scan` with topology-aware
+MultiRoot. The context manager closes the session on exit.
 
 ```python
 from fla_npu.cp import (
-    FlashKdaCpSessionConfig, build_flash_kda_cp_context, create_flash_kda_cp_session,
+    build_flash_kda_cp_context, create_flash_kda_cp_session,
 )
 
-config = FlashKdaCpSessionConfig(exchange_mode="hierarchical_scan", mr_stageb_prune=True)
 with create_flash_kda_cp_session(
-    cp_group=group, num_heads=64, control_group=gloo_group, engine="auto",
-    max_cache_mb=None, strict_agree=False, config=config,
+    cp_group=group, num_heads=64, control_group=gloo_group,
+    max_cache_mb=None, strict_agree=False,
 ) as session:
     dense = build_flash_kda_cp_context(session=session, tokens_per_rank=T)
-    packed = build_flash_kda_cp_context(cu_seqlens, session=session, cu_seqlens_cpu=host_cuts)
+    packed = build_flash_kda_cp_context(
+        cu_seqlens, session=session, partition_layout="contiguous", cu_seqlens_cpu=host_cuts,
+    )
     # Submit forwards on the session stream before leaving this block.
 ```
 
 | Keyword | Default | Effect |
 | --- | --- | --- |
+| `control_group` | `None` | Optional CPU Gloo control group with identical CP members in CP rank order; caller retains ownership. When `None`, KCP reuses a Gloo `cp_group`/`WORLD` or creates a companion Gloo group. |
 | `max_cache_mb` | `None` | Automatic sizing: `5120 MiB` for `INFER` / `RECOMPUTE` and `2560 MiB` for saved-state MR (`TRAIN_SAVED` / `INFER_H`). An integer in `[64, 8192]` sets an explicit workspace ceiling in MiB that is honored directly without silent clamping. |
 | `strict_agree` | `False` | Explicit `bool` (`None` raises `ValueError`). `False` validates locally with zero per-batch Gloo; `True` enables cross-rank agreement on context build and forward protocol (`PROTOCOL_WORDS = 27`). |
-| `engine` | `"auto"` | Select transport from physical topology (`mte` on confirmed single-chassis SuperPoD, otherwise `mte-udma`). |
-| `config.exchange_mode` | `"hierarchical_scan"` | Choose a session window from the ABI v6 Log-Slot strategy table below. |
-| `config.multiroot` | `None` | Enable MultiRoot (`MR`) for `hierarchical_scan` by default (single-node `CP4`/`CP8` and multi-node `CP>=4`). Other modes default to off. |
-| `config.local_world_size` | inferred | Specify a positive divisor of CP size for contiguous physical node groups. |
 
 ### Workspace budget & routing defaults
 
@@ -113,8 +114,10 @@ sealing and draining the session (`aclrtSynchronizeStreamWithTimeout` uses a
 rejected before borrowing the slot. `current_epoch`, `max_safe_epoch`, and
 `epoch_headroom` read host state without synchronizing the device.
 
-`build_flash_kda_cp_context(cu_seqlens=None, *, session, tokens_per_rank=None, cu_seqlens_cpu=None)`
+`build_flash_kda_cp_context(cu_seqlens=None, *, session, partition_layout="contiguous", tokens_per_rank=None, cu_seqlens_cpu=None)`
 requires a positive integer `tokens_per_rank` when `cu_seqlens` is omitted or `None`.
+`partition_layout` currently accepts `"contiguous"` (non-contiguous layouts such as
+`"zigzag"` raise `NotImplementedError`).
 Use `build_flash_kda_cp_context(session=session, tokens_per_rank=T)`
 for a single dense sequence spanning all ranks, or pass `cu_seqlens` (and optional
 host mirror `cu_seqlens_cpu`) for equal contiguous packed batches.

@@ -18,20 +18,38 @@ class Wave77(unittest.TestCase):
         create = shmem.create_flash_kda_cp_session
         build = metadata.build_flash_kda_cp_context
         self.assertEqual(list(inspect.signature(create).parameters),
-                         "cp_group num_heads control_group engine max_cache_mb strict_agree config".split())
+                         "cp_group num_heads control_group max_cache_mb strict_agree".split())
         self.assertEqual(list(inspect.signature(build).parameters),
-                         "cu_seqlens session tokens_per_rank cu_seqlens_cpu".split())
+                         "cu_seqlens session partition_layout tokens_per_rank cu_seqlens_cpu".split())
+        self.assertFalse(hasattr(shmem, "FlashKdaCpSessionConfig"))
+        for rel in ("torch_custom/fla_npu/fla_npu/cp/__init__.py",
+                    "torch_custom/fla_npu/fla_npu/ops/ascendc/__init__.py"):
+            self.assertNotIn("FlashKdaCpSessionConfig", (ROOT / rel).read_text(encoding="utf-8"))
+        for removed_kw in (dict(engine="mte"), dict(config=None)):
+            with self.assertRaises(TypeError):
+                create(cp_group=None, num_heads=8, **removed_kw)
         with self.assertRaises(TypeError):
-            create(cp_group=None, num_heads=8, config={})
+            shmem._create_flash_kda_cp_session(cp_group=None, num_heads=8, config={})
         with self.assertRaises(FrozenInstanceError):
-            shmem.FlashKdaCpSessionConfig().multiroot = False
+            shmem._FlashKdaCpSessionConfig().multiroot = False
         state = NS(handle=1, device=torch.device("cpu"), stream=42, group=None, exchange_mode=2,
                    strict_agree=False, close=Mock())
         with (patch.object(torch, "npu", NS(current_stream=lambda _: 42), create=True),
               shmem.FlashKdaCpSession(state, 0, 2, 8) as sess):
             for name in ("max_tokens_per_rank", "enable_training", "_mr_auto"):
                 self.assertFalse(hasattr(sess, name))
-            self.assertEqual(build(session=sess, tokens_per_rank=32).metadata.global_cu_seqlens, (0, 64))
+            self.assertEqual(
+                build(session=sess, partition_layout="contiguous", tokens_per_rank=32).metadata.global_cu_seqlens,
+                (0, 64),
+            )
+            self.assertEqual(
+                build([0, 16, 64], session=sess, partition_layout="contiguous").metadata.global_cu_seqlens,
+                (0, 16, 64),
+            )
+            with self.assertRaises(NotImplementedError):
+                build([0, 64], session=sess, partition_layout="zigzag")
+            with self.assertRaises(NotImplementedError):
+                build(session=sess, partition_layout="zigzag", tokens_per_rank=32)
             for invalid in (None, True, 0, -1):
                 with self.assertRaisesRegex(ValueError, "tokens_per_rank"):
                     build(session=sess, tokens_per_rank=invalid)

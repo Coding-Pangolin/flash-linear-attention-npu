@@ -1300,7 +1300,7 @@ class FlashKdaCpSession:
 
 
 @dataclass(frozen=True)
-class FlashKdaCpSessionConfig:
+class _FlashKdaCpSessionConfig:
     exchange_mode: str = "hierarchical_scan"
     local_world_size: int | None = None
     multiroot: bool | None = None
@@ -1317,25 +1317,26 @@ def create_flash_kda_cp_session(
     cp_group,
     num_heads: int,
     control_group=None,
-    engine: str | None = None,
     max_cache_mb: int | None = None,
     strict_agree: bool = False,
-    config: FlashKdaCpSessionConfig | None = None,
 ) -> FlashKdaCpSession:
     """Open a collective window for up to num_heads. The caller owns control_group."""
-    if config is not None and not isinstance(config, FlashKdaCpSessionConfig):
-        raise TypeError("config must be a FlashKdaCpSessionConfig")
     return _create_flash_kda_cp_session(
-        cp_group=cp_group, num_heads=num_heads, control_group=control_group, engine=engine,
-        max_cache_mb=max_cache_mb, strict_agree=strict_agree, config=config or FlashKdaCpSessionConfig(),
+        cp_group=cp_group, num_heads=num_heads, control_group=control_group,
+        max_cache_mb=max_cache_mb, strict_agree=strict_agree,
     )
 
 
 def _create_flash_kda_cp_session(*, cp_group, num_heads, control_group=None, engine=None,
-                                 max_cache_mb=None, strict_agree=False, config=FlashKdaCpSessionConfig(),
+                                 max_cache_mb=None, strict_agree=False, config=None,
                                  _virtual_local_world_size=None):
     import torch
     import torch.distributed as dist
+
+    if config is None:
+        config = _FlashKdaCpSessionConfig()
+    elif not isinstance(config, _FlashKdaCpSessionConfig):
+        raise TypeError("config must be a _FlashKdaCpSessionConfig")
 
     if not dist.is_initialized() or cp_group is None or dist.get_rank(cp_group) < 0:
         raise ValueError("an initialized CP process group containing this process is required")

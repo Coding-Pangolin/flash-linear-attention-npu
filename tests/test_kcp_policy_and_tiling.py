@@ -231,11 +231,14 @@ class Bootstrap(unittest.TestCase):
         self.rounds.append("broadcast")
 
     def create(self, **kwargs):
-        fields = shmem.FlashKdaCpSessionConfig.__dataclass_fields__
-        config = shmem.FlashKdaCpSessionConfig(**{k: kwargs.pop(k) for k in fields if k in kwargs})
-        create = (shmem._create_flash_kda_cp_session if "_virtual_local_world_size" in kwargs
-                  else shmem.create_flash_kda_cp_session)
-        return create(cp_group=self.group, num_heads=64, config=config, **kwargs)
+        fields = shmem._FlashKdaCpSessionConfig.__dataclass_fields__
+        config_kwargs = {k: kwargs.pop(k) for k in fields if k in kwargs}
+        if config_kwargs or "engine" in kwargs or "_virtual_local_world_size" in kwargs:
+            return shmem._create_flash_kda_cp_session(
+                cp_group=self.group, num_heads=64,
+                config=shmem._FlashKdaCpSessionConfig(**config_kwargs), **kwargs,
+            )
+        return shmem.create_flash_kda_cp_session(cp_group=self.group, num_heads=64, **kwargs)
 
     def test_prepared_handshake_enters_device_once(self):
         import torch

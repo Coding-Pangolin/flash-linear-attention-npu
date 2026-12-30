@@ -1,10 +1,14 @@
 # FlashKdaCpFwd 设计文档
 
-## Wave 77 session and batch contract
+## Wave 77/78 session and batch contract
 
-The seven session arguments separate group ownership, capacity, transport, cache and
-agreement from the frozen scheduling options in `FlashKdaCpSessionConfig`.
-The four batch arguments describe packed boundaries or an explicit dense shard length.
+The five public session arguments (`cp_group`, `num_heads`, `control_group`,
+`max_cache_mb`, `strict_agree`) keep group ownership, capacity, workspace ceiling
+and agreement clean while internal transport/scheduling overrides (`engine`,
+`_FlashKdaCpSessionConfig`) stay on private `_create_flash_kda_cp_session`.
+The five batch arguments (`cu_seqlens`, `session`, `partition_layout="contiguous"`,
+`tokens_per_rank`, `cu_seqlens_cpu`) describe packed boundaries or an explicit
+dense shard length (with `"zigzag"` rejected as `NotImplementedError`).
 See [the context manager example](api.md). A failed drain with a live handle retains
 the pinned bounds pool. Each asynchronous copy requires an event before submission.
 

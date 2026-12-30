@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify flash_kda_cp_fwd NPU build directly against the Colab L4 fla-org Triton + GPU FP64 pack.
 
-Zero deprecated environment variables: passes explicit FlashKdaCpSessionConfig to
-create_flash_kda_cp_session(...).
+Zero deprecated environment variables: passes explicit _FlashKdaCpSessionConfig to
+_create_flash_kda_cp_session(...).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import torch
 import torch.distributed as dist
 import torch_npu  # noqa: F401
 import fla_npu.cp as fla_cp
+import fla_npu.cp.session as sess_mod
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
 from flash_kda_cp_fwd_cpu import (
@@ -51,10 +52,10 @@ def main() -> None:
         print(f"Loaded GPU pack: meta={pack['meta']} cases={len(pack['cases'])}", flush=True)
 
     max_h = max(int(e["spec"]["H"]) for e in pack["cases"])
-    sess = fla_cp.create_flash_kda_cp_session(
+    sess = sess_mod._create_flash_kda_cp_session(
         cp_group=cp_group,
         num_heads=max_h,
-        config=fla_cp.FlashKdaCpSessionConfig(
+        config=sess_mod._FlashKdaCpSessionConfig(
             exchange_mode=args.exchange_mode,
             multiroot=(not args.no_multiroot) if args.exchange_mode == "hierarchical_scan" else False,
         ),

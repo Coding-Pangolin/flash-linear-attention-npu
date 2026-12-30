@@ -1,8 +1,7 @@
 # 前向代码导读
 
-Wave 77 的 [接口示例](api.md) 展示了如何在 `with` 中传入冻结的
-`FlashKdaCpSessionConfig`。审查时可用 `tests/test_kcp_w77_api_and_bugs.py`
-核对 7 参会话、4 参批次、保存策略与异步池生命周期。设备端只保留 L1 summary
+Wave 77/78 的 [接口示例](api.md) 展示了 5 参会话（`with` 上下文管理，内部传输与调度旋钮下沉至私有 `_create_flash_kda_cp_session` / `_FlashKdaCpSessionConfig`）和 5 参批次（保留 `partition_layout="contiguous"` 兼容）。审查时可用 `tests/test_kcp_w77_api_and_bugs.py`
+核对 5 参会话、5 参批次、保存策略与异步池生命周期。设备端只保留 L1 summary
 路径，移除了未编译的旧头文件及多 QP 分支，保留 Stage B 折叠和 MTE 广播。
 
 1. **Python CP 包**（[torch_custom/fla_npu/fla_npu/cp](../../../../../../torch_custom/fla_npu/fla_npu/cp)）：

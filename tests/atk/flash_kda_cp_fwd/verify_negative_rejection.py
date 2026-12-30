@@ -164,8 +164,8 @@ def main() -> int:
         cu_cpu = torch.tensor([0, world * T], dtype=torch.int32)
 
         # 2. Live session cap=128: deprecated modes + max_cache_mb=0 + illegal GVA shapes
-        mr_cfg = fla_cp.FlashKdaCpSessionConfig(exchange_mode="hierarchical_scan", multiroot=True)
-        sess = fla_cp.create_flash_kda_cp_session(
+        mr_cfg = sess_mod._FlashKdaCpSessionConfig(exchange_mode="hierarchical_scan", multiroot=True)
+        sess = sess_mod._create_flash_kda_cp_session(
             cp_group=group, num_heads=128, config=mr_cfg,
         )
         ctx = fla_cp.build_flash_kda_cp_context(cu_cpu.to(device), session=sess, cu_seqlens_cpu=cu_cpu)
@@ -173,9 +173,9 @@ def main() -> int:
 
         for mode_spec in ("all_gather_em", "ptp_direct_em", "all_gather_pruned_em", 1, 3, 4):
             def _bad_mode(ms=mode_spec):
-                bad = fla_cp.create_flash_kda_cp_session(
+                bad = sess_mod._create_flash_kda_cp_session(
                     cp_group=group, num_heads=64,
-                    config=fla_cp.FlashKdaCpSessionConfig(exchange_mode=ms),
+                    config=sess_mod._FlashKdaCpSessionConfig(exchange_mode=ms),
                 )
                 bad.close()
             run_and_check(f"py_deprecated_mode_{mode_spec}", _bad_mode, sess, ctx, T, 8, 32, base_o, base_s, 500)
@@ -196,7 +196,7 @@ def main() -> int:
             })
 
         def _bad_cache0():
-            bad = fla_cp.create_flash_kda_cp_session(
+            bad = sess_mod._create_flash_kda_cp_session(
                 cp_group=group, num_heads=64, max_cache_mb=0, config=mr_cfg,
             )
             bad.close()
@@ -220,7 +220,7 @@ def main() -> int:
         sess.close()
 
         # 3. cap=32 session: HV > session.num_heads
-        sess32 = fla_cp.create_flash_kda_cp_session(
+        sess32 = sess_mod._create_flash_kda_cp_session(
             cp_group=group, num_heads=32, config=mr_cfg,
         )
         ctx32 = fla_cp.build_flash_kda_cp_context(cu_cpu.to(device), session=sess32, cu_seqlens_cpu=cu_cpu)
@@ -237,7 +237,7 @@ def main() -> int:
         sess32.close()
 
         # 4. strict_agree=True: cross-rank H mismatch
-        sess_strict = fla_cp.create_flash_kda_cp_session(
+        sess_strict = sess_mod._create_flash_kda_cp_session(
             cp_group=group, num_heads=32, strict_agree=True, config=mr_cfg,
         )
         ctx_strict = fla_cp.build_flash_kda_cp_context(cu_cpu.to(device), session=sess_strict, cu_seqlens_cpu=cu_cpu)

@@ -137,6 +137,7 @@ __aicore__ __attribute__((noinline)) void GatherRunSegmentTailTrain(
     const bool isLastSlice = (subId + 1U == pSplit);
     BindGatherForwardVectorSlice(forward, p, sWindows, segment, head, tokStart, sLen,
                                  isLastSlice ? p.saveFinal : 0U);
+    forward.BindFp32StateScratch(workspace != nullptr ? WorkerScratchAddr(p, workspace, worker) : nullptr, lane);
     forward.has_istate = 1;
     GM_ADDR subInit = KcpCache32::TailSubInitStateAddr(
         workspace, p.CacheHeads(), p.prepareCacheChunks, p.workers, tailIdx * pSplit + subId);
@@ -165,7 +166,7 @@ __aicore__ __attribute__((noinline)) void GatherRunSegmentTailTrain(
 template<typename Policy, bool SaveTraining, bool AllowFullCache = true, bool Cube = kIsCube,
          bool FlatFp32Sender = false>
 __aicore__ __attribute__((noinline)) void GatherRunSegment(
-    const GatherForward& p, uint32_t worker, uint32_t lane, uint32_t segment, bool initial,
+    const GatherForward& p, GM_ADDR workspace, uint32_t worker, uint32_t lane, uint32_t segment, bool initial,
     [[maybe_unused]] bool firstPairReady, [[maybe_unused]] GM_ADDR outbound = nullptr,
     [[maybe_unused]] bool compactOutgoing = false, uint32_t maxHeads = 0U, uint32_t headBegin = 0U)
 {
@@ -202,6 +203,7 @@ __aicore__ __attribute__((noinline)) void GatherRunSegment(
         }
 #else
         BindGatherForwardVector(forward, p, windows, segment, head);
+        forward.BindFp32StateScratch(workspace != nullptr ? WorkerScratchAddr(p, workspace, worker) : nullptr, lane);
         if constexpr (FlatFp32Sender) {
             forward.gate_flags = 3U;
         }
@@ -1274,11 +1276,11 @@ public:
         if constexpr (AllowTraining) {
             if (p_.caches.h0 != nullptr) {
                 GatherRunSegment<Policy, true, AllowFullCache>(
-                    p_, worker_, lane_, segment, initial, false, nullptr, false, headEnd, headBegin);
+                    p_, workspace_, worker_, lane_, segment, initial, false, nullptr, false, headEnd, headBegin);
                 return;
             }
         }
-        GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, segment, initial, false, nullptr, false, headEnd, headBegin);
+        GatherRunSegment<Policy, false, AllowFullCache>(p_, workspace_, worker_, lane_, segment, initial, false, nullptr, false, headEnd, headBegin);
     }
 
     __aicore__ inline void BlockSummaryWave(uint32_t sendSlot, uint32_t headBegin, uint32_t headEnd,
@@ -1711,18 +1713,18 @@ public:
         if constexpr (AllowTraining) {
             if (p_.caches.h0 != nullptr) {
                 GatherRunSegment<Policy, true, AllowFullCache>(
-                    p_, worker_, lane_, segment, false, false, p_.Slot(sendSlot), true, headEnd, headBegin);
+                    p_, workspace_, worker_, lane_, segment, false, false, p_.Slot(sendSlot), true, headEnd, headBegin);
                 return;
             }
         }
         if constexpr (!kIsCube && Schedule::flat && Policy::isStatic && !AllowTraining && !AllowFullCache) {
             if (p_.gateFlags == 3U) {
                 GatherRunSegment<Policy, false, false, kIsCube, true>(
-                    p_, worker_, lane_, segment, false, false, p_.Slot(sendSlot), true, headEnd, headBegin);
+                    p_, workspace_, worker_, lane_, segment, false, false, p_.Slot(sendSlot), true, headEnd, headBegin);
                 return;
             }
         }
-        GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, segment, false, false, p_.Slot(sendSlot), true, headEnd, headBegin);
+        GatherRunSegment<Policy, false, AllowFullCache>(p_, workspace_, worker_, lane_, segment, false, false, p_.Slot(sendSlot), true, headEnd, headBegin);
     }
 
     __aicore__ inline void ForwardZeroTailFull(uint32_t sendSlot)
@@ -1730,7 +1732,7 @@ public:
         KCP_TRACE_COMPUTE(p_, kStageFwd);
         const uint32_t hBase = (p_.heads / p_.workers) * p_.workers;
         if (hBase > 0U) {
-            GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, 0, false, false, p_.Slot(sendSlot), true, hBase);
+            GatherRunSegment<Policy, false, AllowFullCache>(p_, workspace_, worker_, lane_, 0, false, false, p_.Slot(sendSlot), true, hBase);
         }
     }
 
@@ -1819,7 +1821,7 @@ public:
                         const uint32_t tailHeads = p_.heads - hBase;
                         if (hBase > 0U) {
                             GatherRunSegment<Policy, true, AllowFullCache>(
-                                p_, worker_, lane_, 0, false, false, p_.Slot(sendSlot), compactOutgoing, hBase);
+                                p_, workspace_, worker_, lane_, 0, false, false, p_.Slot(sendSlot), compactOutgoing, hBase);
                         }
                         RunSummaryImpl<true, true, true, true>(0, 0);
                         PrepareTailSummaries();
@@ -1881,7 +1883,7 @@ public:
                     }
                 }
                 GatherRunSegment<Policy, true, AllowFullCache>(
-                    p_, worker_, lane_, p_.segments - 1, false, false, p_.Slot(sendSlot), compactOutgoing);
+                    p_, workspace_, worker_, lane_, p_.segments - 1, false, false, p_.Slot(sendSlot), compactOutgoing);
                 return;
             }
         }
@@ -1896,7 +1898,7 @@ public:
                 // Guard hBase > 0U (P1-06): when H < workers (e.g. H=16, W=32), hBase == 0U must NOT
                 // invoke GatherRunSegment(maxHeads=0U) which would double-compute all H heads!
                 if (hBase > 0U) {
-                    GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, 0, false, false, p_.Slot(sendSlot), true, hBase);
+                    GatherRunSegment<Policy, false, AllowFullCache>(p_, workspace_, worker_, lane_, 0, false, false, p_.Slot(sendSlot), true, hBase);
                 }
                 // Tail wave: Split-T across all pSplit * tailHeads workers!
                 RunSummaryImpl<true, true, true, true>(0, 0);
@@ -1942,7 +1944,7 @@ public:
                 return;
             }
         }
-        GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, p_.segments - 1, false, false, p_.Slot(sendSlot), compactOutgoing);
+        GatherRunSegment<Policy, false, AllowFullCache>(p_, workspace_, worker_, lane_, p_.segments - 1, false, false, p_.Slot(sendSlot), compactOutgoing);
     }
 
 
@@ -1961,7 +1963,7 @@ public:
                         const uint32_t tailHeads = p_.heads - hBase;
                         if (hBase > 0U) {
                             GatherRunSegment<Policy, true, AllowFullCache>(
-                                p_, worker_, lane_, 0, initial, false, nullptr, false, hBase);
+                                p_, workspace_, worker_, lane_, 0, initial, false, nullptr, false, hBase);
                         }
                         const uint32_t tailIdx = worker_ / pSplit;
                         const uint32_t subId = worker_ % pSplit;
@@ -2000,11 +2002,11 @@ public:
                         return;
                     }
                 }
-                GatherRunSegment<Policy, true, AllowFullCache>(p_, worker_, lane_, segment, initial, false);
+                GatherRunSegment<Policy, true, AllowFullCache>(p_, workspace_, worker_, lane_, segment, initial, false);
                 return;
             }
         }
-        GatherRunSegment<Policy, false, AllowFullCache>(p_, worker_, lane_, segment, initial, firstPairReady);
+        GatherRunSegment<Policy, false, AllowFullCache>(p_, workspace_, worker_, lane_, segment, initial, firstPairReady);
     }
 
     template<bool BypassL2 = false>
@@ -2114,7 +2116,6 @@ private:
     __aicore__ inline void RunSummaryImpl(
         uint32_t sendSlot, uint32_t segment, uint32_t headBegin = 0U, uint32_t headEnd = 0U)
     {
-#if defined(KCP_SHMEM_SCAN_L1_SUMMARY)
         if constexpr (SaveCache && CacheOnly && !Cube) {
             if ((p_.gateFlags & 3U) == 3U) {
                 RunSummaryImplCore<SaveCache, CacheOnly, TailOnly, FusePreMerge64, Cube, 3, allowTailSplit>(
@@ -2122,7 +2123,6 @@ private:
                 return;
             }
         }
-#endif
         RunSummaryImplCore<SaveCache, CacheOnly, TailOnly, FusePreMerge64, Cube, -1, allowTailSplit>(
             sendSlot, segment, headBegin, headEnd);
     }
@@ -2147,7 +2147,6 @@ private:
             schedule.repair = p_.repair;
         }
         schedule.queryScale = p_.queryScale;
-#if defined(KCP_SHMEM_SCAN_L1_SUMMARY)
         schedule.cacheChunks = SaveCache ? p_.prepareCacheChunks : 0U;
         schedule.cacheHeads = SaveCache ? p_.CacheHeads() : 0U;
         GM_ADDR summaryScratch = WorkerScratchAddr(p_, workspace_, 0U);
@@ -2156,22 +2155,8 @@ private:
             CacheOnly ? nullptr : p_.Slot(sendSlot), summaryScratch, nullptr,
             (SaveCache || (Policy::kGuard && !schedule.math.norm)) ? p_.q : nullptr, SaveCache ? workspace_ : nullptr,
             (CacheOnly && AllowTraining && p_.caches.h0 != nullptr) ? &p_.caches : nullptr};
-#if defined(KCP_SHMEM_SCAN_RELEASE_DELTA)
         constexpr bool kFoldQScale = SaveCache && Save::foldQueryScale && !Save::writeChunkState;
         KcpSummary32::Run<Policy, int32_t, true, true, true, SaveCache, CacheOnly, false, TailOnly, FusePreMerge64, kFoldQScale, FixedGateFlags, allowTailSplit>(inputs, schedule);
-#elif defined(KCP_SHMEM_SCAN_SCORE_OVERLAP)
-        constexpr bool kFoldQScale = SaveCache && Save::foldQueryScale && !Save::writeChunkState;
-        KcpSummary32::Run<Policy, int32_t, true, true, false, SaveCache, CacheOnly, false, TailOnly, FusePreMerge64, kFoldQScale, FixedGateFlags, allowTailSplit>(inputs, schedule);
-#else
-        constexpr bool kFoldQScale = SaveCache && Save::foldQueryScale && !Save::writeChunkState;
-        KcpSummary32::Run<Policy, int32_t, true, false, false, SaveCache, CacheOnly, false, TailOnly, FusePreMerge64, kFoldQScale, FixedGateFlags, allowTailSplit>(inputs, schedule);
-#endif
-#else
-        KcpSummary32::Inputs inputs{
-            p_.k, p_.v, p_.gate, p_.beta, p_.alpha, p_.bias,
-            p_.Slot(sendSlot), WorkerScratchAddr(p_, workspace_, 0U), nullptr, p_.q};
-        KcpSummary32::Run<Policy, int32_t, true>(inputs, schedule);
-#endif
     }
 
     const GatherForward& p_;

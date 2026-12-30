@@ -116,6 +116,8 @@ class Wave77(unittest.TestCase):
         source = "\n".join(p.read_text() for p in kernel.rglob("*.h"))
         for token in ("KCP_SHMEM_SCAN_PREPARE_RECEIVER", "KCP_SHMEM_SCAN_INVERSE_DETAIL",
                       "KCP_SHMEM_SCAN_EARLY_WU", "KCP_L1_OPT4_UDMA_MQP_BATCH",
+                      "KCP_SHMEM_SCAN_L1_SUMMARY", "KCP_SHMEM_SCAN_RELEASE_DELTA",
+                      "KCP_SHMEM_SCAN_SCORE_OVERLAP",
                       "GetSliceMteParallel(", "PutSliceRangeMteNoBarrier(", "TransposeHalfStateNdBf16("):
             self.assertNotIn(token, source)
         self.assertNotIn("directRelay", (kernel / "forward_schedule.h").read_text())

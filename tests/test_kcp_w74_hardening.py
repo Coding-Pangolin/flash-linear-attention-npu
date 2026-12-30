@@ -325,6 +325,7 @@ class TestWave74DocHygiene(unittest.TestCase):
         self.assertIn("arch35_v2", design_doc)
         self.assertIn("444.1M tok/s", val_doc)
         self.assertIn("NPU 0/1 Critical", val_doc)
+        self.assertNotRegex(val_doc, r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 
 
 if __name__ == "__main__":
